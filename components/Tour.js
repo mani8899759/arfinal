@@ -38,6 +38,9 @@ export default function Tour() {
   const [startSpot, setStartSpot] = useState(null);
   const [moving, setMoving] = useState("");
   const [inWall, setInWall] = useState(false);
+  const [placing, setPlacing] = useState(false);
+  const [floorSeen, setFloorSeen] = useState(false);
+  const [size, setSize] = useState("real");
 
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("spot");
@@ -75,6 +78,7 @@ export default function Tour() {
       const earth = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshLambertMaterial({ color: 0x8f9a6a }));
       earth.rotation.x = -Math.PI / 2; earth.position.y = ft(-1.4);
       house.root.add(earth);
+      house.earth = earth;
       T.current.house = house;
       setBusy("");
     }, 30);
@@ -83,7 +87,17 @@ export default function Tour() {
     const eye = new THREE.Vector3(), c = new THREE.Vector3(), f = new THREE.Vector3(), loc = new THREE.Vector3();
     let last = performance.now(), n = 0, xrFrames = 0;
 
-    renderer.setAnimationLoop(() => {
+    // floor marker shown while you choose where the main door goes
+    const reticle = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.22, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff7a1a }));
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.22, 3).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff7a1a }));
+    arrow.position.set(0, 0, -0.36);
+    reticle.add(ring, arrow); reticle.visible = false; reticle.matrixAutoUpdate = true;
+    scene.add(reticle);
+    T.current.reticle = reticle;
+    T.current.scene = scene; T.current.sky = sky;
+
+    renderer.setAnimationLoop((time, frame) => {
       const now = performance.now();
       const dt = Math.min(0.25, (now - last) / 1000);
       last = now;
@@ -91,21 +105,39 @@ export default function Tour() {
       if (house) updateDoors(house.doors, dt);
 
       if (s.mode === "ar") {
-        // AR tracking moves the camera; we only pin the house so its entrance is where you stood
-        if (s.anchor && house && ++xrFrames > 3) {
-          camera.getWorldDirection(f);
-          const y0 = Math.atan2(-f.x, -f.z), th = y0 + s.anchor.heading * DEG;
-          const sx = ft(s.anchor.x), sz = ft(s.anchor.z);
-          house.root.rotation.set(0, th, 0);
-          house.root.position.set(
-            camera.position.x - (sx * Math.cos(th) + sz * Math.sin(th)),
-            camera.position.y - ft(EYE),
-            camera.position.z - (-sx * Math.sin(th) + sz * Math.cos(th))
-          );
-          s.anchor = null;
-        }
-        if (house && !s.anchor) {
-          house.root.position.y = camera.position.y - ft(EYE); // floor always under your feet
+        // REAL AR: the camera picture is visible, the house stands on your real floor
+        if (s.placing) {
+          if (house) house.root.visible = false;
+          const src = T.current.hitSource;
+          if (frame && src) {
+            const hits = frame.getHitTestResults(src);
+            if (hits.length) {
+              const pose = hits[0].getPose(renderer.xr.getReferenceSpace());
+              const p = pose.transform.position;
+              camera.getWorldDirection(f);
+              reticle.position.set(p.x, p.y, p.z);
+              reticle.rotation.set(0, Math.atan2(-f.x, -f.z), 0);
+              reticle.visible = true;
+              if (!s.floorSeen) { s.floorSeen = true; setFloorSeen(true); }
+            } else reticle.visible = false;
+          }
+          if (s.placeNow && house) {
+            s.placeNow = false;
+            camera.getWorldDirection(f);
+            const yaw = Math.atan2(-f.x, -f.z);
+            const at = reticle.visible ? reticle.position.clone() : camera.position.clone().setY(camera.position.y - ft(EYE));
+            const table = s.size === "table", k = table ? 1 / 40 : 1;
+            const a = table ? { x: 17, z: 20.5, heading: 0 } : s.anchor;
+            const th = yaw + a.heading * DEG, sx = ft(a.x) * k, sz = ft(a.z) * k;
+            house.root.scale.setScalar(k);
+            house.root.rotation.set(0, th, 0);
+            house.root.position.set(at.x - (sx * Math.cos(th) + sz * Math.sin(th)), at.y, at.z - (-sx * Math.sin(th) + sz * Math.cos(th)));
+            house.root.visible = true;
+            if (table) for (const d of house.doors) if (d.target === 0) toggleDoor(d);
+            reticle.visible = false;
+            s.placing = false; setPlacing(false);
+          }
+        } else if (house) {
           loc.copy(camera.position); house.root.worldToLocal(loc);
           s.x = toFeet(loc.x); s.z = toFeet(loc.z);
           camera.getWorldDirection(f);
@@ -121,7 +153,7 @@ export default function Tour() {
         camera.quaternion.setFromEuler(e2);
       }
 
-      if (house && s.started && ++n % 6 === 0) {
+      if (house && s.started && !s.placing && s.size !== "table" && ++n % 6 === 0) {
         // the door in front of you; walk up to a closed one and it opens
         camera.getWorldPosition(eye);
         T.current.eyePos = eye.clone();
@@ -153,7 +185,7 @@ export default function Tour() {
         if (pl && pl !== s.place) { s.place = pl; setPlace(pl); }
       }
       sky.position.copy(camera.position);
-      if (house && s.mode === "ar" && !s.anchor && n % 6 === 0) {
+      if (house && s.mode === "ar" && !s.placing && s.size !== "table" && n % 6 === 0) {
         const inWall = blocked(house.colliders, s.x, s.z, 0.15);
         if (inWall !== s.inWall) { s.inWall = inWall; setInWall(inWall); }
       }
@@ -166,6 +198,8 @@ export default function Tour() {
       renderer.render(scene, camera);
     });
 
+    const noSelect = (e) => { if (e.target.closest && e.target.closest("button,a")) e.preventDefault(); };
+    overlayRef.current.addEventListener("beforexrselect", noSelect);
     if (location.search.includes("debug")) { window.__tour = S.current; window.__flow = []; }
     return () => {
       clearTimeout(timer);
@@ -190,33 +224,50 @@ export default function Tour() {
     s.x = s.tx = sp.x; s.z = s.tz = sp.z;
     s.yaw = s.targetYaw = -sp.heading * DEG;
     const house = T.current.house;
-    if (house) { house.root.position.set(0, 0, 0); house.root.rotation.set(0, 0, 0); }
+    if (house) { house.root.position.set(0, 0, 0); house.root.rotation.set(0, 0, 0); house.root.scale.setScalar(1); }
   }
 
-  // ---------- Android: AR camera tracking ----------
-  async function startAR() {
-    const renderer = T.current.renderer, s = S.current;
+  // ---------- Android: real AR (your plot through the camera, the house standing on it) ----------
+  async function startAR(sz = "real") {
+    const renderer = T.current.renderer, s = S.current, scene = T.current.scene;
     try {
       const session = await navigator.xr.requestSession("immersive-ar", {
         requiredFeatures: ["local"],
-        optionalFeatures: ["dom-overlay"],
+        optionalFeatures: ["hit-test", "dom-overlay", "local-floor"],
         domOverlay: { root: overlayRef.current },
       });
       renderer.xr.enabled = true;
       renderer.xr.setReferenceSpaceType("local");
       await renderer.xr.setSession(session);
+      try {
+        const viewer = await session.requestReferenceSpace("viewer");
+        T.current.hitSource = await session.requestHitTestSource({ space: viewer });
+      } catch (e) { T.current.hitSource = null; }
       placeAtStart();
+      scene.background = null; scene.fog = null; T.current.sky.visible = false;
+      if (T.current.house) T.current.house.earth.visible = false;
       s.anchor = { ...spot() };
+      s.size = sz; setSize(sz);
+      s.placing = true; s.floorSeen = false; setPlacing(true); setFloorSeen(false);
       s.mode = "ar"; s.started = true;
       setMode("ar"); setStarted(true);
+      session.addEventListener("select", () => {
+        if (S.current.placing) S.current.placeNow = true;
+        else if (S.current.size !== "table") tapDoor();
+      });
       session.addEventListener("end", () => {
         renderer.xr.enabled = false;
-        s.mode = null; s.started = false; setStarted(false); setMode(null);
+        T.current.hitSource = null;
+        scene.background = new THREE.Color(0xbcd7ee); scene.fog = new THREE.Fog(0xbcd7ee, 25, 70); T.current.sky.visible = true;
+        const h = T.current.house;
+        if (h) { h.earth.visible = true; h.root.visible = true; h.root.scale.setScalar(1); }
+        s.mode = null; s.started = false; s.placing = false; s.size = "real";
+        setStarted(false); setMode(null); setPlacing(false);
         placeAtStart();
         window.dispatchEvent(new Event("resize"));
       });
     } catch (e) {
-      flash("AR tracking could not start – using the camera instead");
+      flash("AR could not start – using the camera instead");
       startCam();
     }
   }
@@ -266,8 +317,8 @@ export default function Tour() {
     });
   }
 
-  function start() {
-    if (arOk) startAR(); else startCam();
+  function start(sz) {
+    if (arOk) startAR(sz); else startCam();
   }
 
   function step(dir) {
@@ -296,7 +347,7 @@ export default function Tour() {
   function restart() {
     const s = S.current;
     placeAtStart();
-    if (s.mode === "ar") s.anchor = { ...spot() };
+    if (s.mode === "ar") { s.anchor = { ...spot() }; s.placing = true; setPlacing(true); flash("Point at the floor and tap to place the house again"); return; }
     flash("You're back at the start – face into the house");
   }
   function exit() {
@@ -349,7 +400,13 @@ export default function Tour() {
           </header>
           {busy && <div className="toast center"><span className="spinner" />{busy}</div>}
           {msg && <div className="toast">{msg}</div>}
-          {started && inWall && <div className="wall-warn"><b>You&apos;re inside a wall</b><span>Step back, or tap Restart to start again at the entrance</span></div>}
+          {started && placing && (
+            <div className="place-hint">
+              {floorSeen ? <><b>Tap to place</b><span>{size === "table" ? "The mini house will stand on the orange ring" : "The orange ring is where the MAIN DOOR goes. The arrow points into the house."}</span></>
+                : <><b>Find the floor</b><span>Point the camera at the ground and move the phone slowly</span></>}
+            </div>
+          )}
+          {started && inWall && !placing && size !== "table" && <div className="wall-warn"><b>You&apos;re inside a wall</b><span>Step back, or tap Restart to start again at the entrance</span></div>}
 
           {!started && !busy && (
             <div className="sheet-wrap">
@@ -360,8 +417,18 @@ export default function Tour() {
                   Stand on the open plot, facing the way you&apos;d walk into the house. Hold the phone upright with the back camera free.
                   Then just walk: forward, backward, turn around. The camera follows you. Doors open as you reach them.
                 </p>
-                <button className="btn primary big" onClick={start}>Start walking</button>
-                <p className="muted small">{arOk ? "Your phone supports AR camera tracking – best accuracy." : "Camera tracking. Point the camera at the ground and surroundings, not the sky."}</p>
+                {arOk ? (
+                  <>
+                    <button className="btn primary big" onClick={() => start("real")}>AR · real size (walk inside)</button>
+                    <button className="btn big" onClick={() => start("table")} style={{ marginTop: 10 }}>AR · table size (mini model)</button>
+                  </>
+                ) : (
+                  <>
+                    <Link className="btn primary big" href="/ar">See it in AR (iPhone / iPad)</Link>
+                    <button className="btn big" onClick={() => start()} style={{ marginTop: 10 }}>3D walk-through (camera tracking)</button>
+                  </>
+                )}
+                <p className="muted small">{arOk ? "You'll see your real plot through the camera with the house standing on it." : "iPhone/iPad: AR opens in Apple's own AR viewer."}</p>
               </div>
             </div>
           )}
@@ -374,7 +441,7 @@ export default function Tour() {
               </div>
               {door && !door.open && <button className="door-btn" onClick={tapDoor}>🚪 Tap to open the {door.name.toLowerCase()}</button>}
               <p className="walk-hint">
-                {mode === "ar" && "Camera tracking on · walk, turn, look around"}
+                {mode === "ar" && (size === "table" ? "Walk around the mini house · Restart to place it again" : "Walk, turn, look around · doors open as you reach them")}
                 {mode === "cam" && (moving ? `Walking ${moving}` : "Camera tracking on · walk or turn")}
                 {mode === "keys" && "↑ ↓ walk · ← → turn · drag to look"}
               </p>
