@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import * as THREE from "three";
 import { bakeDemoRoom } from "../lib/demoRoom";
+import { bakeSpot } from "../lib/houseBake";
+import { PLAN } from "../lib/plans/revisedGround";
 
 const DEG = Math.PI / 180;
 
@@ -21,7 +23,7 @@ function orientationToQuaternion(q, alpha, beta, gamma, orient) {
 
 // Each design source says where its "front" is, so Lock and the hint line up.
 // Demo cube: front is -Z (no offset). Equirect image: its centre column is +X, so +90°.
-const BASE_YAW = { demo: 0, pano: Math.PI / 2 };
+const BASE_YAW = { demo: 0, pano: Math.PI / 2, house: 0 };
 
 export default function RoomLens() {
   const videoRef = useRef(null);
@@ -40,6 +42,8 @@ export default function RoomLens() {
   const [source, setSource] = useState("Demo living room");
   const [panel, setPanel] = useState(false);
   const [busy, setBusy] = useState("Preparing the room…");
+  const [picker, setPicker] = useState(false);
+  const [spot, setSpot] = useState(null);
 
   // ---- Three.js setup ----
   useEffect(() => {
@@ -116,14 +120,14 @@ export default function RoomLens() {
     camera.updateProjectionMatrix();
   }, [fov]);
 
-  function setDesign(texture, kind) {
+  function setDesign(texture, kind, baseYaw = BASE_YAW[kind]) {
     const { scene, renderer } = three.current;
     const old = scene.background;
     scene.background = texture;
-    input.current.base = BASE_YAW[kind];
-    // Photos are shown exactly as rendered; the 3D demo gets filmic tone mapping.
-    renderer.toneMapping = kind === "demo" ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-    renderer.toneMappingExposure = kind === "demo" ? 1.05 : 1;
+    input.current.base = baseYaw;
+    // Photos are shown exactly as rendered; 3D rooms get filmic tone mapping.
+    renderer.toneMapping = kind === "pano" ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = kind === "pano" ? 1 : kind === "house" ? 0.85 : 1.05;
     if (old && old !== texture) old.dispose();
   }
 
@@ -184,6 +188,7 @@ export default function RoomLens() {
   // ---- Load a full-resolution 360° render from the device ----
   async function loadPano(file) {
     if (!file) return;
+    setSpot(null);
     setPanel(false);
     setBusy("Loading render in full quality…");
     try {
@@ -209,7 +214,25 @@ export default function RoomLens() {
     }
     setBusy("");
   }
+  // ---- Ground floor plan: stand in a room, see it finished ----
+  function chooseSpot(sp) {
+    setPicker(false);
+    setPanel(false);
+    setBusy(`Preparing ${sp.room}…`);
+    setTimeout(() => {
+      const tex = bakeSpot(three.current.renderer, PLAN, sp);
+      // the direction the spot faces becomes "straight ahead" until you Lock
+      setDesign(tex, "house", (sp.heading || 0) * DEG);
+      setSpot(sp);
+      setSource(`Ground floor · ${sp.room}`);
+      input.current.locked = false;
+      setLocked(false);
+      setBusy("");
+    }, 30);
+  }
+
   function showDemo() {
+    setSpot(null);
     setPanel(false);
     setBusy("Preparing the room…");
     setTimeout(() => {
@@ -253,8 +276,43 @@ export default function RoomLens() {
             Load 360° render
             <input type="file" accept="image/*" hidden onChange={(e) => loadPano(e.target.files[0])} />
           </label>
+          <button className="btn primary" onClick={() => { setPanel(false); setPicker(true); }}>Ground floor plan · pick room</button>
           <button className="btn" onClick={showDemo}>Demo living room</button>
           <p className="muted">Best: a 2:1 equirectangular JPG (6K–8K) exported from Enscape, D5, Lumion or V-Ray, taken at the standing spot about 1.5 m high.</p>
+        </div>
+      )}
+
+      {picker && (
+        <div className="overlay picker">
+          <div className="card wide">
+            <div className="picker-head">
+              <div>
+                <p className="eyebrow">{PLAN.name}</p>
+                <h2>Which room are you in?</h2>
+              </div>
+              <button className="chip" onClick={() => setPicker(false)}>✕</button>
+            </div>
+            <div className="plan">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={PLAN.map} alt="Ground floor plan" />
+              {PLAN.spots.map((sp, i) => {
+                const m = PLAN.mapPoint(sp.x, sp.z);
+                return (
+                  <button key={sp.id} className={`pin ${spot?.id === sp.id ? "on" : ""}`}
+                    style={{ left: `${m.px * 100}%`, top: `${m.py * 100}%` }}
+                    onClick={() => chooseSpot(sp)} aria-label={sp.room}>{i + 1}</button>
+                );
+              })}
+            </div>
+            <div className="room-list">
+              {PLAN.spots.map((sp, i) => (
+                <button key={sp.id} className={`btn ${spot?.id === sp.id ? "primary" : ""}`} onClick={() => chooseSpot(sp)}>
+                  <span className="num">{i + 1}</span>{sp.room}
+                </button>
+              ))}
+            </div>
+            <p className="muted">Stand at the numbered spot in that room, face the direction shown, then tap Lock.</p>
+          </div>
         </div>
       )}
 
@@ -272,7 +330,7 @@ export default function RoomLens() {
       )}
 
       {started && gyro && !locked && !busy && (
-        <div className="hint">Face the reference wall (demo: TV wall), then tap <b>Lock</b></div>
+        <div className="hint">Face {spot ? spot.face : "the reference wall (demo: TV wall)"}, then tap <b>Lock</b></div>
       )}
       {started && !gyro && !busy && <div className="hint">No motion sensor: drag to look around</div>}
       {camError && <div className="hint warn">{camError}</div>}
@@ -289,6 +347,7 @@ export default function RoomLens() {
               <button className="btn icon" onClick={() => nudge(-2)} aria-label="Rotate left">⟲</button>
               <button className="btn icon" onClick={() => nudge(2)} aria-label="Rotate right">⟳</button>
               <button className={`btn ${split ? "primary" : ""}`} onClick={() => setSplit((s) => !s)}>Split</button>
+              <button className="btn" onClick={() => setPicker(true)}>Rooms</button>
             </div>
             {!split && (
               <label className="slider">

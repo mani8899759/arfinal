@@ -29,3 +29,9 @@ Camera and motion sensors only work over HTTPS (or localhost), so test on a phon
 3. QR stickers per standing spot + in-app scanning
 4. Full site flow, offline caching
 5. Share page, branding
+
+## Ground floor plan (revised)
+
+`lib/plans/revisedGround.js` models the revised ground floor (walls, doors, windows, furniture) in feet from the drawing.
+In the lens: **Design ▾ → Ground floor plan** or **Rooms** → tap the room you're standing in (numbered spots on the plan).
+The house is built in 3D once and each room's 360° view is baked from its standing spot (`lib/houseBake.js`).
