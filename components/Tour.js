@@ -37,6 +37,7 @@ export default function Tour() {
   const [msg, setMsg] = useState("");
   const [startSpot, setStartSpot] = useState(null);
   const [moving, setMoving] = useState("");
+  const [inWall, setInWall] = useState(false);
 
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("spot");
@@ -54,6 +55,10 @@ export default function Tour() {
     scene.fog = new THREE.Fog(0xbcd7ee, 25, 70);
     const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 200);
     T.current.renderer = renderer;
+    // a closed sky all around you: in AR the real camera picture never shows through
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 12), new THREE.MeshBasicMaterial({ color: 0xbcd7ee, side: THREE.BackSide, fog: false, depthWrite: false }));
+    sky.renderOrder = -1;
+    scene.add(sky);
     const resize = () => {
       if (renderer.xr.isPresenting) return;
       renderer.setSize(mount.clientWidth, mount.clientHeight);
@@ -67,6 +72,9 @@ export default function Tour() {
     const timer = setTimeout(() => {
       house = buildHouse(renderer, PLAN);
       scene.add(house.root);
+      const earth = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshLambertMaterial({ color: 0x8f9a6a }));
+      earth.rotation.x = -Math.PI / 2; earth.position.y = ft(-1.4);
+      house.root.add(earth);
       T.current.house = house;
       setBusy("");
     }, 30);
@@ -97,6 +105,7 @@ export default function Tour() {
           s.anchor = null;
         }
         if (house && !s.anchor) {
+          house.root.position.y = camera.position.y - ft(EYE); // floor always under your feet
           loc.copy(camera.position); house.root.worldToLocal(loc);
           s.x = toFeet(loc.x); s.z = toFeet(loc.z);
           camera.getWorldDirection(f);
@@ -135,6 +144,11 @@ export default function Tour() {
         let pl = "", pd = 5;
         for (const p of PLACES) { const dd = Math.hypot(p.x - s.x, p.z - s.z); if (dd < pd) { pd = dd; pl = p.label.split(" · ")[0]; } }
         if (pl && pl !== s.place) { s.place = pl; setPlace(pl); }
+      }
+      sky.position.copy(camera.position);
+      if (house && s.mode === "ar" && !s.anchor && n % 6 === 0) {
+        const inWall = blocked(house.colliders, s.x, s.z, 0.15);
+        if (inWall !== s.inWall) { s.inWall = inWall; setInWall(inWall); }
       }
       if (mapDot.current) {
         const mp = PLAN.mapPoint(s.x, s.z);
@@ -325,6 +339,7 @@ export default function Tour() {
           </header>
           {busy && <div className="toast center"><span className="spinner" />{busy}</div>}
           {msg && <div className="toast">{msg}</div>}
+          {started && inWall && <div className="wall-warn"><b>You&apos;re inside a wall</b><span>Step back, or tap Restart to start again at the entrance</span></div>}
 
           {!started && !busy && (
             <div className="sheet-wrap">
