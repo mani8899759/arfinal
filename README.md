@@ -1,19 +1,31 @@
 # Site AR Viewer
 
-Mobile walk-through of the **Revised Ground Floor** plan.
+Private web app to show the finished design of each room over the live camera at a construction site.
+Works in the browser on iPad, Android and iPhone (needs HTTPS for camera and motion).
 
-- `/` – home: plan, start button, direct links to each spot
-- `/walk` – guided tour from the entrance along a fixed route (no gyroscope, no tracking).
-  Each walking step (or holding "Walk") moves you forward; the view turns by itself towards each
-  room. Doors on the route stop you until you tap to open them. Stop chips jump between rooms.
-- `/stickers` – optional QR stickers; scanning one with the phone camera starts the tour from that room
+## Phase 1 – Room Lens prototype (this version)
 
-Code:
-- `lib/plans/revisedGround.js` – the plan in feet: walls + openings (doors, folding doors, windows, glass), rooms, furniture, outside areas, QR spots
-- `lib/house/build.js` – turns a plan into a 3D house (merged geometry, hinged + folding doors, collisions)
-- `components/Tour.js` – guided route, step detection, hold-to-walk, door taps, mini map
+- `/lens`: live back camera with the finished design layered on top
+- Gyroscope tracking: the design turns with the tablet (with jitter smoothing)
+- **Lock**: face the reference wall and lock the design onto it; **⟲/⟳** and drag to fine-tune
+- **Now ↔ Finished** slider (transparency) and **Split** view (drag the divider)
+- **Zoom** slider to match the camera's field of view
+- **Design ▾**: load your own 360° render (2:1 equirectangular JPG, up to the GPU limit, e.g. 8K) or use the demo living room
+- Demo room is a detailed PBR scene baked once into a 2K-per-face 360° cube, so it stays smooth on phones
+- No motion sensor (desktop): drag to look around
+
+## Run locally
 
 ```bash
 npm install
 npm run dev
 ```
+
+Camera and motion sensors only work over HTTPS (or localhost), so test on a phone or tablet via the Vercel deployment.
+
+## Next phases
+
+2. Dashboard: login, projects → floors → rooms → spots, uploads (Supabase)
+3. QR stickers per standing spot + in-app scanning
+4. Full site flow, offline caching
+5. Share page, branding
