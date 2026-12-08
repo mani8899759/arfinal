@@ -41,6 +41,7 @@ export default function Tour() {
   const [placing, setPlacing] = useState(false);
   const [floorSeen, setFloorSeen] = useState(false);
   const [size, setSize] = useState("real");
+  const [fps, setFps] = useState(0);
 
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("spot");
@@ -103,6 +104,9 @@ export default function Tour() {
       last = now;
       const s = S.current;
       if (house) updateDoors(house.doors, dt);
+      s.fn = (s.fn || 0) + 1;
+      if (!s.ft) s.ft = now;
+      if (now - s.ft > 1000) { setFps(Math.round((s.fn * 1000) / (now - s.ft))); s.fn = 0; s.ft = now; }
 
       if (s.mode === "ar") {
         // REAL AR: the camera picture is visible, the house stands on your real floor
@@ -238,6 +242,7 @@ export default function Tour() {
       });
       renderer.xr.enabled = true;
       renderer.xr.setReferenceSpaceType("local");
+      renderer.xr.setFramebufferScaleFactor(0.6);   // lighter = smoother on phones
       await renderer.xr.setSession(session);
       try {
         const viewer = await session.requestReferenceSpace("viewer");
@@ -441,6 +446,7 @@ export default function Tour() {
               </div>
               {door && !door.open && <button className="door-btn" onClick={tapDoor}>🚪 Tap to open the {door.name.toLowerCase()}</button>}
               <p className="walk-hint">
+                {mode === "ar" && `${fps} fps · `}
                 {mode === "ar" && (size === "table" ? "Walk around the mini house · Restart to place it again" : "Walk, turn, look around · doors open as you reach them")}
                 {mode === "cam" && (moving ? `Walking ${moving}` : "Camera tracking on · walk or turn")}
                 {mode === "keys" && "↑ ↓ walk · ← → turn · drag to look"}
