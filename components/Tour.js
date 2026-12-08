@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { buildHouse, updateDoors, toggleDoor, openAway, blocked, ft, toFeet } from "../lib/house/build";
 import { PLAN } from "../lib/plans/revisedGround";
 import { startFlow } from "../lib/track/flow";
+import { makeGuide } from "../lib/house/guide";
 
 // Walk the house on an empty plot, tracked by the BACK CAMERA (no gyroscope / compass):
 //  • Android (Chrome): the phone's AR camera tracking. Every real step forward, back or
@@ -42,6 +43,14 @@ export default function Tour() {
   const [floorSeen, setFloorSeen] = useState(false);
   const [size, setSize] = useState("real");
   const [fps, setFps] = useState(0);
+  const [guide, setGuideState] = useState(false);
+  function setGuide(on) {
+    S.current.guide = on; setGuideState(on);
+    const g = T.current.guide; if (!g) return;
+    g.setOn(on);
+    // on the laptop keep a plain ground so the preview looks like an empty plot
+    if (on && S.current.mode !== "ar" && T.current.house) T.current.house.earth.visible = true;
+  }
 
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("spot");
@@ -81,6 +90,7 @@ export default function Tour() {
       earth.rotation.x = -Math.PI / 2; earth.position.y = ft(-1.4);
       house.root.add(earth);
       house.earth = earth;
+      T.current.guide = makeGuide(house, PLAN);
       T.current.house = house;
       setBusy("");
     }, 30);
@@ -158,7 +168,7 @@ export default function Tour() {
         camera.quaternion.setFromEuler(e2);
       }
 
-      if (house && s.started && !s.placing && s.size !== "table" && ++n % 6 === 0) {
+      if (house && s.started && !s.placing && s.size !== "table" && !s.guide && ++n % 6 === 0) {
         // the door in front of you; walk up to a closed one and it opens
         camera.getWorldPosition(eye);
         T.current.eyePos = eye.clone();
@@ -190,7 +200,8 @@ export default function Tour() {
         if (pl && pl !== s.place) { s.place = pl; setPlace(pl); }
       }
       sky.position.copy(camera.position);
-      if (house && s.mode === "ar" && !s.placing && s.size !== "table" && n % 6 === 0) {
+      if (T.current.guide) T.current.guide.update(camera);
+      if (house && s.mode === "ar" && !s.placing && s.size !== "table" && !s.guide && n % 6 === 0) {
         const inWall = blocked(house.colliders, s.x, s.z, 0.15);
         if (inWall !== s.inWall) { s.inWall = inWall; setInWall(inWall); }
       }
@@ -233,7 +244,7 @@ export default function Tour() {
   }
 
   // ---------- Android: real AR (your plot through the camera, the house standing on it) ----------
-  async function startAR(sz = "real") {
+  async function startAR(sz = "real", withGuide = false) {
     const renderer = T.current.renderer, s = S.current, scene = T.current.scene;
     try {
       const session = await navigator.xr.requestSession("immersive-ar", {
@@ -256,6 +267,7 @@ export default function Tour() {
       if (T.current.house) T.current.house.earth.visible = false;
       s.anchor = { ...spot() };
       s.size = sz; setSize(sz);
+      setGuide(withGuide);
       s.placing = true; s.floorSeen = false; setPlacing(true); setFloorSeen(false);
       s.mode = "ar"; s.started = true;
       setMode("ar"); setStarted(true);
@@ -270,6 +282,7 @@ export default function Tour() {
         scene.background = new THREE.Color(0xbcd7ee); scene.fog = new THREE.Fog(0xbcd7ee, 25, 70); T.current.sky.visible = true;
         const h = T.current.house;
         if (h) { h.earth.visible = true; h.root.visible = true; h.root.scale.setScalar(1); }
+        setGuide(false);
         s.mode = null; s.started = false; s.placing = false; s.size = "real";
         setStarted(false); setMode(null); setPlacing(false);
         placeAtStart();
@@ -326,8 +339,13 @@ export default function Tour() {
     });
   }
 
-  function start(sz) {
-    if (arOk) startAR(sz); else startCam();
+  function previewGuide() {
+    const s = S.current;
+    placeAtStart(); s.started = true; s.mode = "keys"; setStarted(true); setMode("keys");
+    setGuide(true);
+  }
+  function start(sz, withGuide) {
+    if (arOk) startAR(sz, withGuide); else startCam();
   }
 
   function step(dir) {
@@ -405,6 +423,7 @@ export default function Tour() {
           <header className="top">
             {mode === "ar" ? <button className="chip" onClick={exit}>✕</button> : <Link href="/" className="chip">←</Link>}
             <span className="chip grow">{started ? place || PLAN.name : PLAN.name}</span>
+            {started && mode !== "ar" && <button className="chip" onClick={() => setGuide(!guide)}>{guide ? "Full house" : "Site guide"}</button>}
             {started && <button className="chip" onClick={restart}>Restart</button>}
           </header>
           {busy && <div className="toast center"><span className="spinner" />{busy}</div>}
@@ -428,7 +447,8 @@ export default function Tour() {
                 </p>
                 {arOk ? (
                   <>
-                    <button className="btn primary big" onClick={() => start("real")}>AR · real size (walk inside)</button>
+                    <button className="btn primary big" onClick={() => start("real", true)}>AR · site guide (what goes where)</button>
+                    <button className="btn big" onClick={() => start("real")} style={{ marginTop: 10 }}>AR · full house (real size)</button>
                     <button className="btn big" onClick={() => start("table")} style={{ marginTop: 10 }}>AR · table size (mini model)</button>
                   </>
                 ) : (
@@ -437,6 +457,7 @@ export default function Tour() {
                     <button className="btn big" onClick={() => start()} style={{ marginTop: 10 }}>3D walk-through (camera tracking)</button>
                   </>
                 )}
+                <button className="btn big" onClick={previewGuide} style={{ marginTop: 10 }}>Preview the site guide here</button>
                 <p className="muted small">{arOk ? "You'll see your real plot through the camera with the house standing on it." : "iPhone/iPad: AR opens in Apple's own AR viewer."}</p>
               </div>
             </div>
@@ -451,7 +472,8 @@ export default function Tour() {
               {door && !door.open && <button className="door-btn" onClick={tapDoor}>🚪 Tap to open the {door.name.toLowerCase()}</button>}
               <p className="walk-hint">
                 {mode === "ar" && `${fps} fps · `}
-                {mode === "ar" && (size === "table" ? "Walk around the mini house · Restart to place it again" : "Walk, turn, look around · doors open as you reach them")}
+                {mode === "ar" && guide && "Walk around the site · each spot shows what goes there"}
+                {mode === "ar" && !guide && (size === "table" ? "Walk around the mini house · Restart to place it again" : "Walk, turn, look around · doors open as you reach them")}
                 {mode === "cam" && (moving ? `Walking ${moving}` : "Camera tracking on · walk or turn")}
                 {mode === "keys" && "↑ ↓ walk · ← → turn · drag to look"}
               </p>
