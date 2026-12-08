@@ -45,6 +45,11 @@ export default function Walk() {
   const [steps, setSteps] = useState(0);
   const [xrOK, setXrOK] = useState(false);
   const setPhase = (p) => { S.current.phase = p; setPhaseState(p); };
+  const [linked, setLinked] = useState(null); // opened from a sticker link (?spot=…)
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get("spot");
+    setLinked(PLAN.spots.find((x) => x.id === id) || null);
+  }, []);
 
   // ---------- 3D ----------
   useEffect(() => {
@@ -369,7 +374,7 @@ export default function Walk() {
           <div className="sheet-wrap">
             <div className="card">
               <p className="eyebrow">Walk-through · {PLAN.name}</p>
-              <h2>Scan a sticker, then walk</h2>
+              <h2>{linked ? `You're at: ${linked.room}` : "Scan a sticker, then walk"}</h2>
               <p className="muted">Stand on a sticker, face its arrow, and the finished home appears around you. Walk to move. Tap a door to open it.</p>
               <button className="btn primary big" onClick={start}>Start</button>
               <p className="muted small">{xrOK ? "This phone supports real walking." : "On this phone, walking is detected from your steps."}</p>
