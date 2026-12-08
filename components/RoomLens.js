@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import * as THREE from "three";
 import { bakeDemoRoom } from "../lib/demoRoom";
-import { bakeSpot } from "../lib/houseBake";
+import { bakeSpot, pickDoor, toggleDoorAt, stepDoors } from "../lib/houseBake";
 import { PLAN } from "../lib/plans/revisedGround";
 
 const DEG = Math.PI / 180;
@@ -44,6 +44,8 @@ export default function RoomLens() {
   const [busy, setBusy] = useState("Preparing the room…");
   const [picker, setPicker] = useState(false);
   const [spot, setSpot] = useState(null);
+  const [doorMsg, setDoorMsg] = useState("");
+  const doorAnim = useRef(false);
 
   // ---- Three.js setup ----
   useEffect(() => {
@@ -169,11 +171,12 @@ export default function RoomLens() {
 
   // Drag: fine-tune yaw (gyro mode), look around (no gyro), or move the split line
   const drag = useRef(null);
-  function onPointerDown(e) { drag.current = { x: e.clientX, y: e.clientY }; }
+  function onPointerDown(e) { drag.current = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false }; }
   function onPointerMove(e) {
     if (!drag.current) return;
     const dx = e.clientX - drag.current.x, dy = e.clientY - drag.current.y;
-    drag.current = { x: e.clientX, y: e.clientY };
+    drag.current.x = e.clientX; drag.current.y = e.clientY;
+    if (Math.hypot(e.clientX - drag.current.sx, e.clientY - drag.current.sy) > 10) drag.current.moved = true;
     const s = input.current;
     if (split) { setSplitPos((p) => Math.min(100, Math.max(0, p + (dx / window.innerWidth) * 100))); return; }
     if (s.gyro) {
@@ -183,7 +186,51 @@ export default function RoomLens() {
       s.lat = Math.max(-1.4, Math.min(1.4, s.lat + dy * 0.004));
     }
   }
-  function onPointerUp() { drag.current = null; }
+  function onPointerUp(e) {
+    const d = drag.current;
+    drag.current = null;
+    if (d && !d.moved && e.type === "pointerup" && spot && !split) tapDoor(e.clientX, e.clientY);
+  }
+
+  // ---- Tap a door to open / close it ----
+  function tapDoor(cx, cy) {
+    if (doorAnim.current) return;
+    const { renderer, camera } = three.current;
+    const r = mountRef.current.getBoundingClientRect();
+    const ndc = new THREE.Vector3(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1, 0.5);
+    const dir = ndc.unproject(camera).sub(camera.position).normalize();
+    // undo the background rotation to get the direction inside the house model
+    const s = input.current;
+    dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), -(s.base + s.yawOffset));
+    const door = pickDoor(renderer, PLAN, spot, dir);
+    if (!door) { flash("Tap on a door to open it"); return; }
+    const opening = toggleDoorAt(PLAN, spot, door);
+    setDoorMsg(`${door.name} · ${opening ? "opening" : "closing"}`);
+    doorAnim.current = true;
+    let last = performance.now();
+    const frame = (now) => {
+      const dt = Math.min(0.25, (now - last) / 1000); // time-based: same speed on slow and fast phones
+      last = now;
+      const moving = stepDoors(dt);
+      if (moving) {
+        setDesign(bakeSpot(renderer, PLAN, spot, { size: 512, shadows: false }), "house", s.base);
+        requestAnimationFrame(frame);
+      } else {
+        stepDoors(10); // settle exactly open / closed
+        setDesign(bakeSpot(renderer, PLAN, spot), "house", s.base);
+        doorAnim.current = false;
+        setDoorMsg(`${door.name} · ${opening ? "open" : "closed"}`);
+        setTimeout(() => setDoorMsg(""), 1500);
+      }
+    };
+    requestAnimationFrame(frame);
+  }
+  const flashT = useRef(0);
+  function flash(msg) {
+    setDoorMsg(msg);
+    clearTimeout(flashT.current);
+    flashT.current = setTimeout(() => setDoorMsg(""), 1400);
+  }
 
   // ---- Load a full-resolution 360° render from the device ----
   async function loadPano(file) {
@@ -332,7 +379,9 @@ export default function RoomLens() {
       {started && gyro && !locked && !busy && (
         <div className="hint">Face {spot ? spot.face : "the reference wall (demo: TV wall)"}, then tap <b>Lock</b></div>
       )}
-      {started && !gyro && !busy && <div className="hint">No motion sensor: drag to look around</div>}
+      {started && !gyro && !busy && !spot && <div className="hint">No motion sensor: drag to look around</div>}
+      {started && spot && (locked || !gyro) && !busy && !doorMsg && <div className="hint">Tap any door to open or close it</div>}
+      {doorMsg && <div className="hint door">{doorMsg}</div>}
       {camError && <div className="hint warn">{camError}</div>}
 
       {started && (
