@@ -59,6 +59,7 @@ export default function Tour() {
     scene.fog = new THREE.Fog(0xbcd7ee, 25, 70);
     const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 200);
     T.current.renderer = renderer;
+    T.current.camera = camera;
     // a closed sky all around you: in AR the real camera picture never shows through
     const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 12), new THREE.MeshBasicMaterial({ color: 0xbcd7ee, side: THREE.BackSide, fog: false, depthWrite: false }));
     sky.renderOrder = -1;
@@ -243,6 +244,8 @@ export default function Tour() {
       renderer.xr.enabled = true;
       renderer.xr.setReferenceSpaceType("local");
       renderer.xr.setFramebufferScaleFactor(0.6);   // lighter = smoother on phones
+      T.current.camera.near = sz === "table" ? 0.05 : 0.4; // real size: walls/doors closer than 40 cm are cut away
+      T.current.camera.updateProjectionMatrix();
       await renderer.xr.setSession(session);
       try {
         const viewer = await session.requestReferenceSpace("viewer");
@@ -263,6 +266,7 @@ export default function Tour() {
       session.addEventListener("end", () => {
         renderer.xr.enabled = false;
         T.current.hitSource = null;
+        T.current.camera.near = 0.05; T.current.camera.updateProjectionMatrix();
         scene.background = new THREE.Color(0xbcd7ee); scene.fog = new THREE.Fog(0xbcd7ee, 25, 70); T.current.sky.visible = true;
         const h = T.current.house;
         if (h) { h.earth.visible = true; h.root.visible = true; h.root.scale.setScalar(1); }
@@ -411,7 +415,7 @@ export default function Tour() {
                 : <><b>Find the floor</b><span>Point the camera at the ground and move the phone slowly</span></>}
             </div>
           )}
-          {started && inWall && !placing && size !== "table" && <div className="wall-warn"><b>You&apos;re inside a wall</b><span>Step back, or tap Restart to start again at the entrance</span></div>}
+          {started && inWall && !placing && size !== "table" && <div className="toast">You&apos;re walking through a wall</div>}
 
           {!started && !busy && (
             <div className="sheet-wrap">
