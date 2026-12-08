@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import * as THREE from "three";
-import { buildHouse, updateDoors, toggleDoor, blocked, ft, toFeet } from "../lib/house/build";
+import { buildHouse, updateDoors, toggleDoor, openAway, blocked, ft, toFeet } from "../lib/house/build";
 import { PLAN } from "../lib/plans/revisedGround";
 import { startFlow } from "../lib/track/flow";
 
@@ -124,6 +124,7 @@ export default function Tour() {
       if (house && s.started && ++n % 6 === 0) {
         // the door in front of you; walk up to a closed one and it opens
         camera.getWorldPosition(eye);
+        T.current.eyePos = eye.clone();
         camera.getWorldDirection(f); f.y = 0; f.normalize();
         let best = null, bd = 2.6;
         for (const d of house.doors) {
@@ -132,9 +133,15 @@ export default function Tour() {
           if (dist < bd && v.normalize().dot(f) > Math.cos(50 * DEG)) { best = d; bd = dist; }
         }
         if (best && best.target === 0 && bd < 1.5 && best !== s.closedByUser) {
-          toggleDoor(best);
+          openAway(best, eye);
           if (navigator.vibrate) navigator.vibrate(25);
           flash(`${best.name} opened`);
+        }
+        // a door panel right in front of your eyes is hidden, so it never blocks the whole screen
+        for (const d of house.doors) for (const lf of d.leaves) {
+          lf.getWorldPosition(c); c.y = eye.y;
+          const near = c.distanceTo(eye) < 0.55;
+          if (lf.visible === near) { lf.visible = !near; lf.parent.children.forEach((m) => (m.visible = !near)); }
         }
         if (s.closedByUser && s.closedByUser !== best) s.closedByUser = null;
         const st = best ? { name: best.name, open: best.target !== 0 } : null;
@@ -277,7 +284,10 @@ export default function Tour() {
   function tapDoor() {
     const d = S.current.door;
     if (!d) return;
-    const opened = toggleDoor(d);
+    const T0 = T.current.renderer;
+    let opened;
+    if (d.target === 0) { const e = new THREE.Vector3(); (T0.xr.isPresenting ? T0.xr.getCamera() : null)?.getWorldPosition(e); opened = openAway(d, T0.xr.isPresenting ? e : T.current.eyePos || e); }
+    else opened = toggleDoor(d);
     S.current.closedByUser = opened ? null : d;
     if (navigator.vibrate) navigator.vibrate(25);
     flash(`${d.name} ${opened ? "opened" : "closed"}`);
