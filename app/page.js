@@ -8,7 +8,8 @@ export default function Home() {
       <h1>{PLAN.name}</h1>
       <p className="muted">Start at the entrance and walk through the finished home with your phone. Every step moves you forward; tap doors to open them.</p>
       <div className="actions">
-        <Link className="btn primary big" href="/walk">Start the tour</Link>
+        <Link className="btn primary big" href="/rooms">I'm in a room – show it</Link>
+        <Link className="btn big" href="/walk">Walk the site (AR)</Link>
         <Link className="btn big" href="/stickers">QR stickers</Link>
       </div>
       <div className="plan-card"><img src={PLAN.map} alt="Floor plan" /></div>

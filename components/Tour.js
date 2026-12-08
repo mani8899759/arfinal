@@ -20,6 +20,13 @@ const EYE = 5;          // feet
 const STEP_FT = 2.1;
 const ENTRANCE = { x: 13.8, z: 34, heading: 0 };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const _zee = new THREE.Vector3(0, 0, 1), _q0 = new THREE.Quaternion(), _q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+const _eu = new THREE.Euler();
+function deviceQuat(q, alpha, beta, gamma, orientDeg) {
+  _eu.set(beta * DEG, alpha * DEG, -gamma * DEG, "YXZ");
+  q.setFromEuler(_eu).multiply(_q1).multiply(_q0.setFromAxisAngle(_zee, -orientDeg * DEG));
+  return q;
+}
 const PLACES = [...PLAN.tour.filter((r) => r.label), ...PLAN.spots.map((s) => ({ ...s, label: s.room }))];
 
 export default function Tour() {
@@ -43,6 +50,7 @@ export default function Tour() {
   const [floorSeen, setFloorSeen] = useState(false);
   const [size, setSize] = useState("real");
   const [fps, setFps] = useState(0);
+  const [roomMode, setRoomMode] = useState(false);
   const [guide, setGuideState] = useState(false);
   function setGuide(on) {
     S.current.guide = on; setGuideState(on);
@@ -55,6 +63,7 @@ export default function Tour() {
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("spot");
     setStartSpot(PLAN.spots.find((x) => x.id === id) || null);
+    setRoomMode(new URLSearchParams(location.search).has("room"));
     if (navigator.xr && navigator.xr.isSessionSupported) navigator.xr.isSessionSupported("immersive-ar").then(setArOk).catch(() => {});
 
     const mount = mountRef.current;
@@ -136,11 +145,13 @@ export default function Tour() {
               if (!s.floorSeen) { s.floorSeen = true; setFloorSeen(true); }
             } else reticle.visible = false;
           }
+          if (s.roomAuto && house && (s.floorSeen || now - s.placeStart > 3000)) s.placeNow = true;
           if (s.placeNow && house) {
             s.placeNow = false;
             camera.getWorldDirection(f);
             const yaw = Math.atan2(-f.x, -f.z);
-            const at = reticle.visible ? reticle.position.clone() : camera.position.clone().setY(camera.position.y - ft(EYE));
+            let at = reticle.visible ? reticle.position.clone() : camera.position.clone().setY(camera.position.y - ft(EYE));
+            if (s.roomAuto) at = new THREE.Vector3(camera.position.x, reticle.visible ? reticle.position.y : camera.position.y - ft(EYE), camera.position.z);
             const table = s.size === "table", k = table ? 1 / 40 : 1;
             const a = table ? { x: 17, z: 20.5, heading: 0 } : s.anchor;
             const th = yaw + a.heading * DEG, sx = ft(a.x) * k, sz = ft(a.z) * k;
@@ -164,8 +175,13 @@ export default function Tour() {
         s.x += (s.tx - s.x) * (1 - Math.exp(-dt * 6));
         s.z += (s.tz - s.z) * (1 - Math.exp(-dt * 6));
         camera.position.set(ft(s.x), ft(EYE), ft(s.z));
-        e2.set(-5 * DEG + s.lookPitch, s.yaw, 0);
-        camera.quaternion.setFromEuler(e2);
+        if (s.mode === "look" && s.devQ) {
+          camera.quaternion.slerp(s.devQ, 1 - Math.exp(-dt * 14));   // smooth, follows the phone
+          camera.getWorldDirection(f); s.yaw = Math.atan2(-f.x, -f.z);
+        } else {
+          e2.set(-5 * DEG + s.lookPitch, s.yaw, 0);
+          camera.quaternion.setFromEuler(e2);
+        }
       }
 
       if (house && s.started && !s.placing && s.size !== "table" && !s.guide && ++n % 6 === 0) {
@@ -220,6 +236,7 @@ export default function Tour() {
     return () => {
       clearTimeout(timer);
       if (T.current.stopFlow) T.current.stopFlow();
+      if (T.current.offOri) T.current.offOri();
       if (T.current.stream) T.current.stream.getTracks().forEach((t) => t.stop());
       renderer.setAnimationLoop(null);
       window.removeEventListener("resize", resize);
@@ -244,7 +261,7 @@ export default function Tour() {
   }
 
   // ---------- Android: real AR (your plot through the camera, the house standing on it) ----------
-  async function startAR(sz = "real", withGuide = false) {
+  async function startAR(sz = "real", withGuide = false, room = false) {
     const renderer = T.current.renderer, s = S.current, scene = T.current.scene;
     try {
       const session = await navigator.xr.requestSession("immersive-ar", {
@@ -269,6 +286,7 @@ export default function Tour() {
       s.size = sz; setSize(sz);
       setGuide(withGuide);
       s.placing = true; s.floorSeen = false; setPlacing(true); setFloorSeen(false);
+      s.roomAuto = room; s.placeStart = performance.now();
       s.mode = "ar"; s.started = true;
       setMode("ar"); setStarted(true);
       session.addEventListener("select", () => {
@@ -339,6 +357,31 @@ export default function Tour() {
     });
   }
 
+  // ROOM VIEW: stand in the room, the finished room appears around you; move the phone to look around
+  async function startRoom() {
+    if (arOk) return startAR("real", false, true);
+    const s = S.current;
+    if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+      try { await DeviceOrientationEvent.requestPermission(); } catch (e) { /* drag fallback */ }
+    }
+    placeAtStart();
+    s.mode = "look"; s.started = true; s.devQ = null; s.lookOff = null;
+    setMode("look"); setStarted(true);
+    const q = new THREE.Quaternion(), fwd = new THREE.Vector3();
+    const onOri = (e) => {
+      if (e.alpha == null || S.current.mode !== "look") return;
+      const o = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
+      deviceQuat(q, e.alpha, e.beta, e.gamma, o);
+      if (!s.lookOff) {   // first reading: the way you face now = the room's "face this way"
+        fwd.set(0, 0, -1).applyQuaternion(q);
+        const devYaw = Math.atan2(-fwd.x, -fwd.z);
+        s.lookOff = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), s.targetYaw - devYaw);
+      }
+      s.devQ = (s.devQ || new THREE.Quaternion()).copy(s.lookOff).multiply(q);
+    };
+    window.addEventListener("deviceorientation", onOri);
+    T.current.offOri = () => window.removeEventListener("deviceorientation", onOri);
+  }
   function previewGuide() {
     const s = S.current;
     placeAtStart(); s.started = true; s.mode = "keys"; setStarted(true); setMode("keys");
@@ -373,6 +416,7 @@ export default function Tour() {
   }
   function restart() {
     const s = S.current;
+    if (s.mode === "look") { placeAtStart(); s.lookOff = null; flash("Re-centred – face the way shown for this room"); return; }
     placeAtStart();
     if (s.mode === "ar") { s.anchor = { ...spot() }; s.placing = true; setPlacing(true); flash("Point at the floor and tap to place the house again"); return; }
     flash("You're back at the start – face into the house");
@@ -390,7 +434,7 @@ export default function Tour() {
     const dx = e.clientX - drag.current.x, dy = e.clientY - drag.current.y;
     drag.current.x = e.clientX; drag.current.y = e.clientY;
     drag.current.moved += Math.abs(dx) + Math.abs(dy);
-    if (S.current.mode == null || S.current.mode === "keys") {
+    if (S.current.mode == null || S.current.mode === "keys" || (S.current.mode === "look" && !S.current.devQ)) {
       const k = (70 * DEG) / window.innerHeight;
       S.current.targetYaw += dx * k;
       S.current.lookPitch = Math.max(-0.8, Math.min(0.8, S.current.lookPitch + dy * k));
@@ -428,7 +472,8 @@ export default function Tour() {
           </header>
           {busy && <div className="toast center"><span className="spinner" />{busy}</div>}
           {msg && <div className="toast">{msg}</div>}
-          {started && placing && (
+          {started && placing && S.current.roomAuto && <div className="place-hint"><b>Hold still…</b><span>Point the camera at the floor for a moment</span></div>}
+          {started && placing && !S.current.roomAuto && (
             <div className="place-hint">
               {floorSeen ? <><b>Tap to place</b><span>{size === "table" ? "The mini house will stand on the orange ring" : "The orange ring is where the MAIN DOOR goes. The arrow points into the house."}</span></>
                 : <><b>Find the floor</b><span>Point the camera at the ground and move the phone slowly</span></>}
@@ -440,6 +485,14 @@ export default function Tour() {
             <div className="sheet-wrap">
               <div className="card">
                 <p className="eyebrow">Walk-through · {PLAN.name}</p>
+                {roomMode && startSpot ? (
+                  <>
+                    <h2>{startSpot.room}</h2>
+                    <p className="muted">Stand in the middle of the {startSpot.room.toLowerCase()} on site and face <b>{startSpot.face}</b>. Tap <b>View</b>: the finished room appears around you. Turn, tilt the phone up and down to look around.</p>
+                    <button className="btn primary big" onClick={startRoom}>View</button>
+                    <Link className="btn big" href="/rooms" style={{ marginTop: 10 }}>Pick another room</Link>
+                  </>
+                ) : (<>
                 <h2>{startSpot ? `Start in: ${startSpot.room}` : "Start at the entrance"}</h2>
                 <p className="muted">
                   Stand on the open plot, facing the way you&apos;d walk into the house. Hold the phone upright with the back camera free.
@@ -458,6 +511,7 @@ export default function Tour() {
                   </>
                 )}
                 <button className="btn big" onClick={previewGuide} style={{ marginTop: 10 }}>Preview the site guide here</button>
+                </>)}
                 <p className="muted small">{arOk ? "You'll see your real plot through the camera with the house standing on it." : "iPhone/iPad: AR opens in Apple's own AR viewer."}</p>
               </div>
             </div>
@@ -476,6 +530,7 @@ export default function Tour() {
                 {mode === "ar" && !guide && (size === "table" ? "Walk around the mini house · Restart to place it again" : "Walk, turn, look around · doors open as you reach them")}
                 {mode === "cam" && (moving ? `Walking ${moving}` : "Camera tracking on · walk or turn")}
                 {mode === "keys" && "↑ ↓ walk · ← → turn · drag to look"}
+                {mode === "look" && (S.current.devQ ? "Move the phone to look around · Restart re-centres" : "Drag to look around")}
               </p>
             </>
           )}
