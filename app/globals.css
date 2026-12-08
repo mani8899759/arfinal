@@ -1,0 +1,7 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #0e0f12; color: #f4f1ec;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.home { min-height: 100%; display: grid; place-content: center; text-align: center; padding: 24px; }
+.home h1 { margin: 6px 0; font-size: 32px; }
+.eyebrow { color: #e0a96d; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; margin: 0; }
+.muted { color: #8d8a85; }
