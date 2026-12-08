@@ -21,7 +21,7 @@ export default function Stickers() {
         <div>
           <Link href="/" className="muted">← Home</Link>
           <h1>QR stickers · {PLAN.name}</h1>
-          <p className="muted">Stick each one on the floor at the red dot on its mini plan, with the arrow pointing as shown.</p>
+          <p className="muted">Optional: scan one with your phone camera to start the tour from that room.</p>
         </div>
         <button className="btn primary" onClick={() => window.print()}>Print</button>
       </header>
@@ -41,7 +41,7 @@ export default function Stickers() {
             </div>
             {codes[s.id] && <img className="qr" src={codes[s.id]} alt="QR code" />}
             <div className="face-way">▲ FACE THIS WAY</div>
-            <div className="sub small">Open site-ar-viewer.vercel.app/walk → scan → face the arrow → walk</div>
+            <div className="sub small">Scan with your phone camera → Start the tour → walk</div>
           </div>
         );
       })}

@@ -2,8 +2,8 @@
 
 import dynamic from "next/dynamic";
 
-const Walk = dynamic(() => import("../../components/Walk"), { ssr: false });
+const Tour = dynamic(() => import("../../components/Tour"), { ssr: false });
 
 export default function WalkPage() {
-  return <Walk />;
+  return <Tour />;
 }
