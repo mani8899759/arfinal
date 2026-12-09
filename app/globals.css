@@ -82,4 +82,25 @@ a { color: inherit; text-decoration: none; }
 .overlay.real { padding-bottom: calc(env(safe-area-inset-bottom) + 20px); display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; background: rgba(10,11,13,.92); z-index: 12; }
 .real-frame { position: relative; width: min(100%, 1100px); flex: 1; min-height: 0; display: grid; place-items: center; }
 .real-frame img { max-width: 100%; max-height: calc(100vh - 150px); border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+.full-model-overlay { z-index: 14; padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); background: rgba(10,11,13,.94); }
+.full-model-window { width: min(1440px, 100%); height: min(900px, 100%); min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: #17191e; border: 1px solid #353943; border-radius: 18px; box-shadow: 0 24px 90px rgba(0,0,0,.55); }
+.full-model-header { display: flex; flex: 0 0 auto; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid #2a2d34; }
+.full-model-header h2 { margin: 3px 0 0; font-size: 17px; overflow-wrap: anywhere; }
+.full-model-content { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 280px; }
+.full-model-canvas { min-width: 0; min-height: 0; background: #e9e3d9; touch-action: none; }
+.full-model-canvas canvas { display: block; width: 100% !important; height: 100% !important; }
+.full-model-sidebar { overflow: auto; padding: 18px; border-left: 1px solid #2a2d34; }
+.full-model-sidebar h3 { display: flex; justify-content: space-between; margin: 24px 0 10px; font-size: 15px; }
+.full-model-sidebar h3 span { color: #e0a96d; }
+.model-marker-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.model-marker-list li { display: flex; align-items: flex-start; gap: 9px; padding: 10px; background: #202228; border: 1px solid #30333b; border-radius: 12px; font-size: 13px; }
+.model-marker-list .num { flex: 0 0 auto; margin: 0; }
+.model-marker-list small { display: block; margin-top: 4px; color: #9f9a92; font-size: 11px; }
+@media (max-width: 700px) {
+  .full-model-content { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .full-model-sidebar { max-height: 190px; border-left: 0; border-top: 1px solid #2a2d34; padding: 10px 14px; }
+  .full-model-sidebar h3 { margin: 8px 0; }
+  .full-model-header { padding: 10px 12px; }
+}
 .btn:disabled { opacity: .5; }

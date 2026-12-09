@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { upload } from "@vercel/blob/client";
 import { unzipSync } from "fflate";
+import FullModelViewer from "./FullModelViewer";
 import { bakeDemoRoom } from "../lib/demoRoom";
 import { bakeSpot, pickDoor, toggleDoorAt, stepDoors } from "../lib/houseBake";
 import { PLAN } from "../lib/plans/revisedGround";
@@ -62,6 +63,7 @@ export default function RoomLens() {
   const [doorMsg, setDoorMsg] = useState("");
   const [real, setReal] = useState(null); // { before, after, loading, error, show }
   const [conversionError, setConversionError] = useState("");
+  const [fullModelOpen, setFullModelOpen] = useState(false);
   const doorAnim = useRef(false);
 
   useEffect(() => () => {
@@ -424,6 +426,8 @@ export default function RoomLens() {
       setBusy("Uploading MP4 securely…");
       const blob = await upload(`arfinal/reconstruction/${Date.now()}-${file.name.replace(/[^a-z0-9._-]/gi, "-")}`, file, {
         access: "private",
+        multipart: true,
+        onUploadProgress: ({ percentage }) => setBusy(`Uploading MP4 securely… ${Math.round(percentage)}%`),
         handleUploadUrl: "/api/reconstruct/upload",
       });
       setBusy("Sending video to the 3D reconstruction service…");
@@ -740,6 +744,10 @@ export default function RoomLens() {
         </div>
       )}
 
+      {fullModelOpen && modelFileRef.current && (
+        <FullModelViewer file={modelFileRef.current} onClose={() => setFullModelOpen(false)} />
+      )}
+
       {busy && <div className="busy"><div className="spinner" />{busy}</div>}
 
       {!started && (
@@ -777,6 +785,7 @@ export default function RoomLens() {
               <button className={`btn ${split ? "primary" : ""}`} onClick={() => setSplit((s) => !s)}>Split</button>
               <button className="btn" onClick={() => setPicker(true)}>Rooms</button>
               {floorPlan && modelReady && <button className="btn" onClick={() => { setPlanPicker(true); setPanel(false); }}>Plan spot</button>}
+              {modelReady && modelFileRef.current && <button className="btn" onClick={() => setFullModelOpen(true)}>Full 3D + markers</button>}
               {video360 && <button className="btn" onClick={() => {
                 const media = video360Ref.current;
                 if (!media) return;
