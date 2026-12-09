@@ -10,6 +10,7 @@ import FullModelViewer from "./FullModelViewer";
 import { bakeDemoRoom } from "../lib/demoRoom";
 import { bakeSpot, pickDoor, toggleDoorAt, stepDoors } from "../lib/houseBake";
 import { PLAN } from "../lib/plans/revisedGround";
+import { FIRST_FLOOR } from "../lib/plans/revisedFirst";
 
 const DEG = Math.PI / 180;
 
@@ -73,7 +74,9 @@ export default function RoomLens() {
   const [real, setReal] = useState(null); // { before, after, loading, error, show }
   const [conversionError, setConversionError] = useState("");
   const [fullModelOpen, setFullModelOpen] = useState(false);
+  const [activeFloor, setActiveFloor] = useState("ground");
   const doorAnim = useRef(false);
+  const plan = activeFloor === "first" ? FIRST_FLOOR : PLAN;
 
   useEffect(() => () => {
     if (floorPlan?.url) URL.revokeObjectURL(floorPlan.url);
@@ -304,9 +307,9 @@ export default function RoomLens() {
     // undo the background rotation to get the direction inside the house model
     const s = input.current;
     dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), -(s.base + s.yawOffset));
-    const door = pickDoor(renderer, PLAN, spot, dir);
+    const door = pickDoor(renderer, plan, spot, dir);
     if (!door) { flash("Tap on a door to open it"); return; }
-    const opening = toggleDoorAt(PLAN, spot, door);
+    const opening = toggleDoorAt(plan, spot, door);
     setDoorMsg(`${door.name} · ${opening ? "opening" : "closing"}`);
     doorAnim.current = true;
     let last = performance.now();
@@ -315,11 +318,11 @@ export default function RoomLens() {
       last = now;
       const moving = stepDoors(dt);
       if (moving) {
-        setDesign(bakeSpot(renderer, PLAN, spot, { size: 512, shadows: false }), "house", s.base);
+        setDesign(bakeSpot(renderer, plan, spot, { size: 512, shadows: false }), "house", s.base);
         requestAnimationFrame(frame);
       } else {
         stepDoors(10); // settle exactly open / closed
-        setDesign(bakeSpot(renderer, PLAN, spot), "house", s.base);
+        setDesign(bakeSpot(renderer, plan, spot), "house", s.base);
         doorAnim.current = false;
         setDoorMsg(`${door.name} · ${opening ? "open" : "closed"}`);
         setTimeout(() => setDoorMsg(""), 1500);
@@ -653,18 +656,18 @@ export default function RoomLens() {
     setBusy("");
   }
 
-  // ---- Ground floor plan: stand in a room, see it finished ----
-  function chooseSpot(sp) {
+  // ---- Floor plans: stand in a room, see it finished ----
+  function chooseSpot(sp, selectedPlan = plan) {
     clear360Video();
     setPicker(false);
     setPanel(false);
     setBusy(`Preparing ${sp.room}…`);
     setTimeout(() => {
-      const tex = bakeSpot(three.current.renderer, PLAN, sp);
+      const tex = bakeSpot(three.current.renderer, selectedPlan, sp);
       // the direction the spot faces becomes "straight ahead" until you Lock
       setDesign(tex, "house", (sp.heading || 0) * DEG);
       setSpot(sp);
-      setSource(`Ground floor · ${sp.room}`);
+      setSource(`${selectedPlan.name} · ${sp.room}`);
       input.current.locked = false;
       setLocked(false);
       setBusy("");
@@ -733,7 +736,7 @@ export default function RoomLens() {
             Convert walkthrough MP4 to 3D model
             <input type="file" accept="video/mp4,.mp4" hidden onChange={(e) => reconstructVideo(e.target.files[0])} />
           </label>
-          <button className="btn primary" onClick={() => { setPanel(false); setPicker(true); }}>Ground floor plan · pick room</button>
+          <button className="btn primary" onClick={() => { setPanel(false); setPicker(true); }}>Explore a floor · pick room</button>
           <button className="btn" onClick={showDemo}>Demo living room</button>
           {floorPlan && <p className="muted">Floor plan loaded: {floorPlan.file.name}</p>}
           <p className="muted">Upload the plan first, then the GLB. Tap your standing point on the plan. For video conversion, use a steady walkthrough MP4 up to 3 minutes and 1080p; it is processed by KIRI Engine and needs its API key configured. For 360° playback, use a 2:1 equirectangular MP4.</p>
@@ -778,16 +781,22 @@ export default function RoomLens() {
           <div className="card wide">
             <div className="picker-head">
               <div>
-                <p className="eyebrow">{PLAN.name}</p>
+                <p className="eyebrow">{plan.name}</p>
                 <h2>Which room are you in?</h2>
               </div>
               <button className="chip" onClick={() => setPicker(false)}>✕</button>
             </div>
+            <div className="row floor-tabs" role="tablist" aria-label="Choose floor">
+              <button className={`btn ${activeFloor === "ground" ? "primary" : ""}`} role="tab" aria-selected={activeFloor === "ground"}
+                onClick={() => { setActiveFloor("ground"); setSpot(null); }}>Ground floor</button>
+              <button className={`btn ${activeFloor === "first" ? "primary" : ""}`} role="tab" aria-selected={activeFloor === "first"}
+                onClick={() => { setActiveFloor("first"); setSpot(null); }}>First floor</button>
+            </div>
             <div className="plan">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={PLAN.map} alt="Ground floor plan" />
-              {PLAN.spots.map((sp, i) => {
-                const m = PLAN.mapPoint(sp.x, sp.z);
+              <img src={plan.map} alt={`${plan.name} map`} />
+              {plan.spots.map((sp, i) => {
+                const m = plan.mapPoint(sp.x, sp.z);
                 return (
                   <button key={sp.id} className={`pin ${spot?.id === sp.id ? "on" : ""}`}
                     style={{ left: `${m.px * 100}%`, top: `${m.py * 100}%` }}
@@ -796,7 +805,7 @@ export default function RoomLens() {
               })}
             </div>
             <div className="room-list">
-              {PLAN.spots.map((sp, i) => (
+              {plan.spots.map((sp, i) => (
                 <button key={sp.id} className={`btn ${spot?.id === sp.id ? "primary" : ""}`} onClick={() => chooseSpot(sp)}>
                   <span className="num">{i + 1}</span>{sp.room}
                 </button>
