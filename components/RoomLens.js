@@ -25,6 +25,15 @@ function orientationToQuaternion(q, alpha, beta, gamma, orient) {
   q.multiply(q0.setFromAxisAngle(zee, -orient));
 }
 
+function screenOrientationAngle() {
+  // WebKit's legacy angle is still the most reliable source on iPad Safari.
+  // Prefer it when present; newer screen.orientation angles can be relative to
+  // an iPad's landscape natural orientation and disagree with the sensor frame.
+  if (typeof window.orientation === "number") return window.orientation;
+  const angle = window.screen?.orientation?.angle;
+  return Number.isFinite(angle) ? angle : 0;
+}
+
 // Each design source says where its "front" is, so Lock and the hint line up.
 // Demo cube: front is -Z (no offset). Equirect image: its centre column is +X, so +90°.
 const BASE_YAW = { demo: 0, pano: Math.PI / 2, house: 0, model: 0 };
@@ -107,13 +116,24 @@ export default function RoomLens() {
     const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 1000);
 
     const resize = () => {
-      const w = mount.clientWidth, h = mount.clientHeight;
-      renderer.setSize(w, h);
-      camera.aspect = w / h;
+      const { width, height } = mount.getBoundingClientRect();
+      if (width <= 0 || height <= 0) return;
+      renderer.setSize(width, height, false);
+      camera.aspect = width / height;
       camera.updateProjectionMatrix();
     };
+    let resizeFrame = 0;
+    const resizeAfterViewportChange = () => {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(resize);
+    };
+    const resizeObserver = new ResizeObserver(resizeAfterViewportChange);
+    resizeObserver.observe(mount);
     resize();
     window.addEventListener("resize", resize);
+    window.addEventListener("orientationchange", resizeAfterViewportChange);
+    window.visualViewport?.addEventListener("resize", resizeAfterViewportChange);
+    window.screen.orientation?.addEventListener?.("change", resizeAfterViewportChange);
 
     const target = new THREE.Quaternion();
     const yawEuler = new THREE.Euler();
@@ -126,7 +146,7 @@ export default function RoomLens() {
       const s = input.current;
       if (s.gyro && s.orientation) {
         const { alpha, beta, gamma } = s.orientation;
-        const orient = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * DEG;
+        const orient = screenOrientationAngle() * DEG;
         orientationToQuaternion(target, alpha * DEG, beta * DEG, gamma * DEG, orient);
         // Smooth out sensor jitter (frame-rate independent)
         camera.quaternion.slerp(target, 1 - Math.exp(-dt * 18));
@@ -156,6 +176,11 @@ export default function RoomLens() {
       clearTimeout(t);
       renderer.setAnimationLoop(null);
       window.removeEventListener("resize", resize);
+      window.removeEventListener("orientationchange", resizeAfterViewportChange);
+      window.visualViewport?.removeEventListener("resize", resizeAfterViewportChange);
+      window.screen.orientation?.removeEventListener?.("change", resizeAfterViewportChange);
+      cancelAnimationFrame(resizeFrame);
+      resizeObserver.disconnect();
       renderer.dispose();
       mount.removeChild(renderer.domElement);
     };
@@ -834,8 +859,8 @@ export default function RoomLens() {
               </label>
             )}
             <label className="slider">
-              <span>Zoom</span>
-              <input type="range" min="35" max="95" value={fov} onChange={(e) => setFov(+e.target.value)} />
+              <span>View angle</span>
+              <input type="range" min="40" max="85" value={fov} onChange={(e) => setFov(+e.target.value)} />
               <span>{fov}°</span>
             </label>
           </div>
