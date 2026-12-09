@@ -11,6 +11,7 @@ export default function Home() {
           <li>Tap <b>Start</b> and allow camera + motion.</li>
           <li>In <b>Design</b>, upload the floor plan, then the GLB model.</li>
           <li>Tap your standing point on the plan to render that AR view.</li>
+          <li>Play 360° MP4 video or convert a walkthrough MP4 to a 3D model.</li>
           <li>Face the reference wall and tap <b>Lock</b>.</li>
           <li>Slide between <b>Now</b> and <b>Finished</b>.</li>
         </ol>
