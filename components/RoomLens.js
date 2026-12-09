@@ -246,8 +246,33 @@ export default function RoomLens() {
 
   // Drag: fine-tune yaw (gyro mode), look around (no gyro), or move the split line
   const drag = useRef(null);
-  function onPointerDown(e) { drag.current = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false }; }
+  const activePointers = useRef(new Map());
+  const pinchDistance = useRef(null);
+  function onPointerDown(e) {
+    activePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.current.size >= 2) {
+      const points = [...activePointers.current.values()];
+      pinchDistance.current = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+      drag.current = null;
+      return;
+    }
+    drag.current = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false };
+  }
   function onPointerMove(e) {
+    if (activePointers.current.has(e.pointerId)) {
+      activePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (activePointers.current.size >= 2) {
+      const points = [...activePointers.current.values()];
+      const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+      if (pinchDistance.current != null) {
+        const change = distance - pinchDistance.current;
+        setFov((current) => Math.max(20, Math.min(85, current - change * 0.08)));
+      }
+      pinchDistance.current = distance;
+      drag.current = null;
+      return;
+    }
     if (!drag.current) return;
     const dx = e.clientX - drag.current.x, dy = e.clientY - drag.current.y;
     drag.current.x = e.clientX; drag.current.y = e.clientY;
@@ -263,6 +288,8 @@ export default function RoomLens() {
   }
   function onPointerUp(e) {
     const d = drag.current;
+    activePointers.current.delete(e.pointerId);
+    if (activePointers.current.size < 2) pinchDistance.current = null;
     drag.current = null;
     if (d && !d.moved && e.type === "pointerup" && spot && !split) tapDoor(e.clientX, e.clientY);
   }
@@ -860,8 +887,8 @@ export default function RoomLens() {
             )}
             <label className="slider">
               <span>View angle</span>
-              <input type="range" min="40" max="85" value={fov} onChange={(e) => setFov(+e.target.value)} />
-              <span>{fov}°</span>
+              <input type="range" min="20" max="85" value={fov} aria-label="View angle; pinch with two fingers to zoom" onChange={(e) => setFov(+e.target.value)} />
+              <span>{fov}° · pinch</span>
             </label>
           </div>
         </footer>
