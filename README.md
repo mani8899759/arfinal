@@ -13,6 +13,7 @@ Works in the browser on iPad, Android and iPhone (needs HTTPS for camera and mot
 - **Design ▾**: load a 360° render (2:1 equirectangular JPG / PNG), a self-contained GLB / glTF model, or use the demo living room
 - Upload a floor plan image, then a 3D model; choose a standing point on the plan to render the model view from that location
 - The plan image is mapped across the model footprint, so use a tightly cropped plan with matching orientation
+- Play 2:1 equirectangular MP4 video as a 360° AR view, or reconstruct a textured GLB from a walkthrough MP4
 - Demo room is a detailed PBR scene baked once into a 2K-per-face 360° cube, so it stays smooth on phones
 - No motion sensor (desktop): drag to look around
 
@@ -24,6 +25,12 @@ npm run dev
 ```
 
 Camera and motion sensors only work over HTTPS (or localhost), so test on a phone or tablet via the Vercel deployment.
+
+## MP4 workflows
+
+- **360° playback:** MP4 must be equirectangular with a 2:1 aspect ratio.
+- **Video to GLB:** uses the KIRI Engine photogrammetry API. The source MP4 must be 1080p or lower and no longer than 3 minutes. Add `KIRI_ENGINE_API_KEY` as a sensitive Vercel production environment variable and redeploy to enable reconstruction.
+- Video uploads use a private Vercel Blob store; the source video is deleted after the reconstruction service accepts it.
 
 ## Next phases
 

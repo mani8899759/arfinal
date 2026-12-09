@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { upload } from "@vercel/blob/client";
+import { unzipSync } from "fflate";
 import { bakeDemoRoom } from "../lib/demoRoom";
 import { bakeSpot, pickDoor, toggleDoorAt, stepDoors } from "../lib/houseBake";
 import { PLAN } from "../lib/plans/revisedGround";
@@ -28,6 +30,9 @@ const BASE_YAW = { demo: 0, pano: Math.PI / 2, house: 0, model: 0 };
 
 export default function RoomLens() {
   const videoRef = useRef(null);
+  const video360Ref = useRef(null);
+  const video360UrlRef = useRef(null);
+  const video360TextureRef = useRef(null);
   const mountRef = useRef(null);
   const three = useRef({});
   const input = useRef({ orientation: null, gyro: false, locked: false, yawOffset: 0, lon: 0, lat: 0, base: 0 });
@@ -50,15 +55,42 @@ export default function RoomLens() {
   const [planRotation, setPlanRotation] = useState(0);
   const [planPicker, setPlanPicker] = useState(false);
   const [modelReady, setModelReady] = useState(false);
+  const [video360, setVideo360] = useState(false);
+  const [video360Playing, setVideo360Playing] = useState(false);
   const modelFileRef = useRef(null);
   const [spot, setSpot] = useState(null);
   const [doorMsg, setDoorMsg] = useState("");
   const [real, setReal] = useState(null); // { before, after, loading, error, show }
+  const [conversionError, setConversionError] = useState("");
   const doorAnim = useRef(false);
 
   useEffect(() => () => {
     if (floorPlan?.url) URL.revokeObjectURL(floorPlan.url);
   }, [floorPlan]);
+
+  useEffect(() => () => {
+    video360Ref.current?.pause();
+    video360Ref.current?.removeAttribute("src");
+    video360Ref.current?.load();
+    if (video360UrlRef.current) URL.revokeObjectURL(video360UrlRef.current);
+    video360TextureRef.current?.dispose();
+  }, []);
+
+  function clear360Video() {
+    const element = video360Ref.current;
+    if (element) {
+      element.pause();
+      element.removeAttribute("src");
+      element.load();
+    }
+    if (video360UrlRef.current) URL.revokeObjectURL(video360UrlRef.current);
+    if (video360TextureRef.current) video360TextureRef.current.dispose();
+    video360Ref.current = null;
+    video360UrlRef.current = null;
+    video360TextureRef.current = null;
+    setVideo360(false);
+    setVideo360Playing(false);
+  }
 
   // ---- Three.js setup ----
   useEffect(() => {
@@ -276,6 +308,7 @@ export default function RoomLens() {
   // ---- Load a full-resolution 360° render from the device ----
   async function loadPano(file) {
     if (!file) return;
+    clear360Video();
     setSpot(null);
     setPanel(false);
     setBusy("Loading render in full quality…");
@@ -303,6 +336,132 @@ export default function RoomLens() {
     setBusy("");
   }
 
+  function load360Video(file) {
+    if (!file) return;
+    clear360Video();
+    setUploadError("");
+    setConversionError("");
+    setSpot(null);
+    setPanel(false);
+    setBusy("Loading 360° video…");
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.src = url;
+    video.loop = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video360Ref.current = video;
+    video360UrlRef.current = url;
+    video.addEventListener("play", () => setVideo360Playing(true));
+    video.addEventListener("pause", () => setVideo360Playing(false));
+
+    video.addEventListener("loadedmetadata", async () => {
+      const ratio = video.videoWidth / video.videoHeight;
+      if (!Number.isFinite(ratio) || Math.abs(ratio - 2) > 0.08) {
+        setConversionError("This video is not 2:1 equirectangular 360° footage. Use the convert-to-3D option for a regular walkthrough video.");
+        setBusy("");
+        clear360Video();
+        return;
+      }
+      const tex = new THREE.VideoTexture(video);
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      video360TextureRef.current = tex;
+      setDesign(tex, "pano");
+      setSource(`${file.name} · 360 video`);
+      setVideo360(true);
+      setBusy("");
+      try { await video.play(); } catch { setConversionError("Tap Play 360° to start the video."); }
+    }, { once: true });
+
+    video.addEventListener("error", () => {
+      setConversionError("Could not decode this MP4. Use an H.264 MP4 with 2:1 equirectangular video for 360° playback.");
+      setBusy("");
+      clear360Video();
+    }, { once: true });
+    video.load();
+  }
+
+  async function reconstructVideo(file) {
+    if (!file) return;
+    setConversionError("");
+    setUploadError("");
+    setPanel(false);
+    if (file.type !== "video/mp4") {
+      setConversionError("Choose an MP4 video for 3D reconstruction.");
+      return;
+    }
+    if (file.size > 120 * 1024 * 1024) {
+      setConversionError("This MP4 is larger than 120 MB. Export a smaller file and try again.");
+      return;
+    }
+
+    const tempUrl = URL.createObjectURL(file);
+    const metadata = document.createElement("video");
+    try {
+      await new Promise((resolve, reject) => {
+        metadata.onloadedmetadata = resolve;
+        metadata.onerror = () => reject(new Error("This MP4 could not be decoded in the browser."));
+        metadata.src = tempUrl;
+      });
+      if (metadata.videoWidth > 1920 || metadata.videoHeight > 1080 || metadata.duration > 180) {
+        throw new Error("KIRI Engine accepts video up to 1920×1080 and 3 minutes long. Export a shorter 1080p MP4.");
+      }
+    } catch (e) {
+      URL.revokeObjectURL(tempUrl);
+      setConversionError(e.message);
+      return;
+    }
+    metadata.removeAttribute("src");
+    metadata.load();
+    URL.revokeObjectURL(tempUrl);
+
+    try {
+      setBusy("Uploading MP4 securely…");
+      const blob = await upload(`arfinal/reconstruction/${Date.now()}-${file.name.replace(/[^a-z0-9._-]/gi, "-")}`, file, {
+        access: "private",
+        handleUploadUrl: "/api/reconstruct/upload",
+      });
+      setBusy("Sending video to the 3D reconstruction service…");
+      const started = await fetch("/api/reconstruct/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pathname: blob.pathname }),
+      });
+      const startData = await started.json();
+      if (!started.ok || !startData.serialize) throw new Error(startData.error || "Could not start 3D reconstruction.");
+
+      let modelUrl = "";
+      for (let attempt = 0; attempt < 360; attempt += 1) {
+        setBusy(`Reconstructing 3D model… ${Math.floor((attempt * 5) / 60)} min`);
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        const response = await fetch(`/api/reconstruct/status?serialize=${encodeURIComponent(startData.serialize)}`);
+        const status = await response.json();
+        if (!response.ok) throw new Error(status.error || "Could not read reconstruction status.");
+        if (status.status === 1 || status.status === 4) throw new Error(status.error || "The video could not be reconstructed. Try a slower walkthrough with clear detail and steady movement.");
+        if (status.status === 2) { modelUrl = status.modelUrl; break; }
+      }
+      if (!modelUrl) throw new Error("This reconstruction is taking longer than expected. Retry from the same MP4 later.");
+
+      setBusy("Downloading reconstructed model…");
+      const modelResponse = await fetch(modelUrl);
+      if (!modelResponse.ok) throw new Error("The reconstruction finished, but its model download failed.");
+      const archive = unzipSync(new Uint8Array(await modelResponse.arrayBuffer()));
+      const glbPath = Object.keys(archive).find((path) => path.toLowerCase().endsWith(".glb"));
+      if (!glbPath) throw new Error("The reconstruction did not include a GLB model.");
+      const modelFile = new File([archive[glbPath]], `${file.name.replace(/\.mp4$/i, "")}-reconstruction.glb`, { type: "model/gltf-binary" });
+      setBusy("Rendering reconstructed model in AR…");
+      await loadModel(modelFile);
+    } catch (e) {
+      setBusy("");
+      setConversionError(e.message || "Video-to-3D conversion failed.");
+    }
+  }
+
   function loadFloorPlan(file) {
     if (!file) return;
     if (!new Set(["image/png", "image/jpeg"]).has(file.type)) {
@@ -320,6 +479,7 @@ export default function RoomLens() {
   // plan position, or from the model center when no plan point is selected.
   async function loadModel(file, selectedPoint = null) {
     if (!file) return;
+    clear360Video();
     modelFileRef.current = file;
     setUploadError("");
     setModelReady(false);
@@ -407,6 +567,7 @@ export default function RoomLens() {
 
   // ---- Ground floor plan: stand in a room, see it finished ----
   function chooseSpot(sp) {
+    clear360Video();
     setPicker(false);
     setPanel(false);
     setBusy(`Preparing ${sp.room}…`);
@@ -423,6 +584,7 @@ export default function RoomLens() {
   }
 
   function showDemo() {
+    clear360Video();
     setSpot(null);
     setPanel(false);
     setBusy("Preparing the room…");
@@ -475,10 +637,18 @@ export default function RoomLens() {
             Or load a 360° render (JPG / PNG)
             <input type="file" accept="image/*" hidden onChange={(e) => loadPano(e.target.files[0])} />
           </label>
+          <label className="btn">
+            Play a 360° MP4
+            <input type="file" accept="video/mp4,.mp4" hidden onChange={(e) => load360Video(e.target.files[0])} />
+          </label>
+          <label className="btn">
+            Convert walkthrough MP4 to 3D model
+            <input type="file" accept="video/mp4,.mp4" hidden onChange={(e) => reconstructVideo(e.target.files[0])} />
+          </label>
           <button className="btn primary" onClick={() => { setPanel(false); setPicker(true); }}>Ground floor plan · pick room</button>
           <button className="btn" onClick={showDemo}>Demo living room</button>
           {floorPlan && <p className="muted">Floor plan loaded: {floorPlan.file.name}</p>}
-          <p className="muted">Upload the plan first, then the GLB. Tap your standing point on the plan. The plan image is mapped to the model footprint; align their orientation and crop before upload. For a Lumion project, export a GLB or a 360° image.</p>
+          <p className="muted">Upload the plan first, then the GLB. Tap your standing point on the plan. For video conversion, use a steady walkthrough MP4 up to 3 minutes and 1080p; it is processed by KIRI Engine and needs its API key configured. For 360° playback, use a 2:1 equirectangular MP4.</p>
         </div>
       )}
 
@@ -591,6 +761,7 @@ export default function RoomLens() {
       {doorMsg && <div className="hint door">{doorMsg}</div>}
       {camError && <div className="hint warn">{camError}</div>}
       {uploadError && <div className="hint warn" role="alert">{uploadError}</div>}
+      {conversionError && <div className="hint warn" role="alert">{conversionError}</div>}
 
       {started && (
         <footer className="lens-bottom">
@@ -606,6 +777,12 @@ export default function RoomLens() {
               <button className={`btn ${split ? "primary" : ""}`} onClick={() => setSplit((s) => !s)}>Split</button>
               <button className="btn" onClick={() => setPicker(true)}>Rooms</button>
               {floorPlan && modelReady && <button className="btn" onClick={() => { setPlanPicker(true); setPanel(false); }}>Plan spot</button>}
+              {video360 && <button className="btn" onClick={() => {
+                const media = video360Ref.current;
+                if (!media) return;
+                if (media.paused) media.play().catch(() => setConversionError("Tap Play 360° to start the video."));
+                else media.pause();
+              }}>{video360Playing ? "Pause 360°" : "Play 360°"}</button>}
               <button className="btn primary" onClick={makeReal} disabled={!!busy || real?.loading}>✨ Real photo</button>
             </div>
             {!split && (
