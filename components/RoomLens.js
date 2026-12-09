@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { upload } from "@vercel/blob/client";
+import * as tus from "tus-js-client";
 import { unzipSync } from "fflate";
 import FullModelViewer from "./FullModelViewer";
 import { bakeDemoRoom } from "../lib/demoRoom";
@@ -423,18 +423,49 @@ export default function RoomLens() {
     URL.revokeObjectURL(tempUrl);
 
     try {
-      setBusy("Uploading MP4 securely…");
-      const blob = await upload(`arfinal/reconstruction/${Date.now()}-${file.name.replace(/[^a-z0-9._-]/gi, "-")}`, file, {
-        access: "private",
-        multipart: true,
-        onUploadProgress: ({ percentage }) => setBusy(`Uploading MP4 securely… ${Math.round(percentage)}%`),
-        handleUploadUrl: "/api/reconstruct/upload",
+      setBusy("Preparing resumable Supabase upload…");
+      const resumeKey = `arfinal:walkthrough:${file.name}:${file.size}:${file.lastModified}`;
+      let uploadId = window.localStorage.getItem(resumeKey);
+      if (!uploadId) {
+        uploadId = crypto.randomUUID();
+        window.localStorage.setItem(resumeKey, uploadId);
+      }
+      const prepared = await fetch("/api/reconstruct/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadId, fileName: file.name, fileSize: file.size }),
       });
+      const uploadInfo = await prepared.json();
+      if (!prepared.ok || !uploadInfo.token) throw new Error(uploadInfo.error || "Could not prepare the Supabase upload.");
+
+      await new Promise((resolve, reject) => {
+        const uploader = new tus.Upload(file, {
+          endpoint: uploadInfo.endpoint,
+          chunkSize: 6 * 1024 * 1024,
+          removeFingerprintOnSuccess: true,
+          retryDelays: [0, 1000, 3000, 5000, 10000],
+          headers: { "x-signature": uploadInfo.token, "x-upsert": "true" },
+          metadata: {
+            bucketName: uploadInfo.bucket,
+            objectName: uploadInfo.path,
+            contentType: "video/mp4",
+            cacheControl: "3600",
+          },
+          onError: reject,
+          onProgress: (sent, total) => setBusy(`Uploading video to Supabase… ${Math.round((sent / total) * 100)}%`),
+          onSuccess: resolve,
+        });
+        uploader.findPreviousUploads().then((previous) => {
+          if (previous.length) uploader.resumeFromPreviousUpload(previous[0]);
+          uploader.start();
+        }).catch(reject);
+      });
+
       setBusy("Sending video to the 3D reconstruction service…");
       const started = await fetch("/api/reconstruct/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pathname: blob.pathname }),
+        body: JSON.stringify({ pathname: uploadInfo.path }),
       });
       const startData = await started.json();
       if (!started.ok || !startData.serialize) throw new Error(startData.error || "Could not start 3D reconstruction.");
@@ -460,6 +491,7 @@ export default function RoomLens() {
       const modelFile = new File([archive[glbPath]], `${file.name.replace(/\.mp4$/i, "")}-reconstruction.glb`, { type: "model/gltf-binary" });
       setBusy("Rendering reconstructed model in AR…");
       await loadModel(modelFile);
+      window.localStorage.removeItem(resumeKey);
     } catch (e) {
       setBusy("");
       setConversionError(e.message || "Video-to-3D conversion failed.");

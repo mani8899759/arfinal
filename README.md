@@ -30,11 +30,11 @@ Camera and motion sensors only work over HTTPS (or localhost), so test on a phon
 
 - **360° playback:** MP4 must be equirectangular with a 2:1 aspect ratio.
 - **Video to GLB:** uses the KIRI Engine photogrammetry API. The source MP4 must be 1080p or lower and no longer than 3 minutes. Add `KIRI_ENGINE_API_KEY` as a sensitive Vercel production environment variable and redeploy to enable reconstruction.
-- Video uploads use a private Vercel Blob store; the source video is deleted after the reconstruction service accepts it.
+- Video uploads use Supabase Storage's resumable TUS protocol and stay in a private bucket so interrupted uploads can resume and source clips remain available. Create a private `walkthroughs` bucket with a 120 MB file-size limit, then set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` as sensitive Vercel environment variables. `SUPABASE_STORAGE_BUCKET` is optional and defaults to `walkthroughs`.
 
 ## Next phases
 
-2. Dashboard: login, projects → floors → rooms → spots, uploads (Supabase)
+2. Dashboard: login, projects → floors → rooms → spots, uploads
 3. QR stickers per standing spot + in-app scanning
 4. Full site flow, offline caching
 5. Share page, branding

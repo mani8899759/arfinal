@@ -1,5 +1,5 @@
-import { del, get } from "@vercel/blob";
 import { allowRequest, sameOriginRequest } from "../../../../lib/requestGuard";
+import { getSupabaseAdmin, WALKTHROUGH_BUCKET } from "../../../../lib/supabaseAdmin";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -14,15 +14,17 @@ export async function POST(request) {
 
   let pathname;
   try { ({ pathname } = await request.json()); } catch { return Response.json({ error: "Invalid upload reference." }, { status: 400 }); }
-  if (typeof pathname !== "string" || !pathname.startsWith("arfinal/reconstruction/") || !pathname.toLowerCase().endsWith(".mp4")) {
+  if (typeof pathname !== "string" || !/^[0-9a-f-]{36}-[a-z0-9._-]+\.mp4$/i.test(pathname)) {
     return Response.json({ error: "Invalid uploaded MP4." }, { status: 400 });
   }
 
   try {
-    const stored = await get(pathname, { access: "private" });
-    if (!stored || stored.statusCode !== 200) return Response.json({ error: "Uploaded MP4 was not found." }, { status: 404 });
-
-    const video = await new Response(stored.stream).blob();
+    const supabase = getSupabaseAdmin();
+    const { data: signed, error: signError } = await supabase.storage.from(WALKTHROUGH_BUCKET).createSignedUrl(pathname, 300);
+    if (signError || !signed?.signedUrl) return Response.json({ error: "Uploaded MP4 was not found in Supabase." }, { status: 404 });
+    const storedResponse = await fetch(signed.signedUrl, { signal: AbortSignal.timeout(60_000) });
+    if (!storedResponse.ok) return Response.json({ error: "Could not read the uploaded MP4 from Supabase." }, { status: 502 });
+    const video = await storedResponse.blob();
     const form = new FormData();
     form.append("videoFile", video, pathname.split("/").at(-1));
     form.append("modelQuality", "1");
@@ -42,7 +44,6 @@ export async function POST(request) {
       return Response.json({ error: data.msg || data.message || `3D service rejected the MP4 (${response.status}).` }, { status: 502 });
     }
 
-    await del(stored.blob.url).catch(() => {});
     return Response.json({ serialize: data.data.serialize });
   } catch (error) {
     return Response.json({ error: error.message || "Could not send the MP4 to the reconstruction service." }, { status: 502 });
