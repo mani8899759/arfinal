@@ -10,7 +10,7 @@ import FullModelViewer from "./FullModelViewer";
 import { bakeDemoRoom } from "../lib/demoRoom";
 import { bakeSpot, pickDoor, toggleDoorAt, stepDoors } from "../lib/houseBake";
 import { PLAN } from "../lib/plans/revisedGround";
-import { FIRST_FLOOR } from "../lib/plans/revisedFirst";
+import { FIRST_FLOOR, preloadFirstFloorAssets } from "../lib/plans/revisedFirst";
 
 const DEG = Math.PI / 180;
 
@@ -662,15 +662,21 @@ export default function RoomLens() {
     setPicker(false);
     setPanel(false);
     setBusy(`Preparing ${sp.room}…`);
-    setTimeout(() => {
-      const tex = bakeSpot(three.current.renderer, selectedPlan, sp);
-      // the direction the spot faces becomes "straight ahead" until you Lock
-      setDesign(tex, "house", (sp.heading || 0) * DEG);
-      setSpot(sp);
-      setSource(`${selectedPlan.name} · ${sp.room}`);
-      input.current.locked = false;
-      setLocked(false);
-      setBusy("");
+    setTimeout(async () => {
+      try {
+        if (selectedPlan === FIRST_FLOOR) await preloadFirstFloorAssets();
+        const tex = bakeSpot(three.current.renderer, selectedPlan, sp);
+        // the direction the spot faces becomes "straight ahead" until you Lock
+        setDesign(tex, "house", (sp.heading || 0) * DEG);
+        setSpot(sp);
+        setSource(`${selectedPlan.name} · ${sp.room}`);
+        input.current.locked = false;
+        setLocked(false);
+      } catch (error) {
+        setUploadError(error.message || "Could not load the first-floor artwork.");
+      } finally {
+        setBusy("");
+      }
     }, 30);
   }
 
