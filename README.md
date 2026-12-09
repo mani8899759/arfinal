@@ -10,7 +10,9 @@ Works in the browser on iPad, Android and iPhone (needs HTTPS for camera and mot
 - **Lock**: face the reference wall and lock the design onto it; **⟲/⟳** and drag to fine-tune
 - **Now ↔ Finished** slider (transparency) and **Split** view (drag the divider)
 - **Zoom** slider to match the camera's field of view
-- **Design ▾**: load your own 360° render (2:1 equirectangular JPG, up to the GPU limit, e.g. 8K) or use the demo living room
+- **Design ▾**: load a 360° render (2:1 equirectangular JPG / PNG), a self-contained GLB / glTF model, or use the demo living room
+- Upload a floor plan image, then a 3D model; choose a standing point on the plan to render the model view from that location
+- The plan image is mapped across the model footprint, so use a tightly cropped plan with matching orientation
 - Demo room is a detailed PBR scene baked once into a 2K-per-face 360° cube, so it stays smooth on phones
 - No motion sensor (desktop): drag to look around
 

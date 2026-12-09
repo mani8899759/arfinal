@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { bakeDemoRoom } from "../lib/demoRoom";
 import { bakeSpot, pickDoor, toggleDoorAt, stepDoors } from "../lib/houseBake";
 import { PLAN } from "../lib/plans/revisedGround";
@@ -23,7 +24,7 @@ function orientationToQuaternion(q, alpha, beta, gamma, orient) {
 
 // Each design source says where its "front" is, so Lock and the hint line up.
 // Demo cube: front is -Z (no offset). Equirect image: its centre column is +X, so +90°.
-const BASE_YAW = { demo: 0, pano: Math.PI / 2, house: 0 };
+const BASE_YAW = { demo: 0, pano: Math.PI / 2, house: 0, model: 0 };
 
 export default function RoomLens() {
   const videoRef = useRef(null);
@@ -35,6 +36,7 @@ export default function RoomLens() {
   const [locked, setLocked] = useState(false);
   const [gyro, setGyro] = useState(false);
   const [camError, setCamError] = useState("");
+  const [uploadError, setUploadError] = useState("");
   const [opacity, setOpacity] = useState(100);
   const [split, setSplit] = useState(false);
   const [splitPos, setSplitPos] = useState(50);
@@ -43,10 +45,20 @@ export default function RoomLens() {
   const [panel, setPanel] = useState(false);
   const [busy, setBusy] = useState("Preparing the room…");
   const [picker, setPicker] = useState(false);
+  const [floorPlan, setFloorPlan] = useState(null);
+  const [planPoint, setPlanPoint] = useState(null);
+  const [planRotation, setPlanRotation] = useState(0);
+  const [planPicker, setPlanPicker] = useState(false);
+  const [modelReady, setModelReady] = useState(false);
+  const modelFileRef = useRef(null);
   const [spot, setSpot] = useState(null);
   const [doorMsg, setDoorMsg] = useState("");
   const [real, setReal] = useState(null); // { before, after, loading, error, show }
   const doorAnim = useRef(false);
+
+  useEffect(() => () => {
+    if (floorPlan?.url) URL.revokeObjectURL(floorPlan.url);
+  }, [floorPlan]);
 
   // ---- Three.js setup ----
   useEffect(() => {
@@ -131,7 +143,10 @@ export default function RoomLens() {
     // Photos are shown exactly as rendered; 3D rooms get filmic tone mapping.
     renderer.toneMapping = kind === "pano" ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = kind === "pano" ? 1 : kind === "house" ? 0.85 : 1.05;
-    if (old && old !== texture) old.dispose();
+    if (old && old !== texture) {
+      if (old.userData?.renderTarget) old.userData.renderTarget.dispose();
+      else old.dispose();
+    }
   }
 
   // ---- Start: camera + motion permission (must run from a tap on iOS) ----
@@ -287,6 +302,109 @@ export default function RoomLens() {
     }
     setBusy("");
   }
+
+  function loadFloorPlan(file) {
+    if (!file) return;
+    if (!new Set(["image/png", "image/jpeg"]).has(file.type)) {
+      setUploadError("Choose a floor plan image in PNG or JPG format.");
+      return;
+    }
+    setUploadError("");
+    setPlanPoint(null);
+    setFloorPlan({ file, url: URL.createObjectURL(file) });
+    setPanel(false);
+    if (modelReady) setPlanPicker(true);
+  }
+
+  // Render a self-contained glTF model to a 360° cubemap from the selected
+  // plan position, or from the model center when no plan point is selected.
+  async function loadModel(file, selectedPoint = null) {
+    if (!file) return;
+    modelFileRef.current = file;
+    setUploadError("");
+    setModelReady(false);
+    setSpot(null);
+    setPanel(false);
+    setPlanPicker(false);
+    setBusy(selectedPoint ? "Matching plan position to the model…" : "Rendering 3D model for AR…");
+    try {
+      const { renderer } = three.current;
+      const loader = new GLTFLoader();
+      const gltf = await loader.parseAsync(await file.arrayBuffer(), "");
+      const model = gltf.scene;
+      model.updateMatrixWorld(true);
+
+      const bounds = new THREE.Box3().setFromObject(model);
+      if (bounds.isEmpty()) throw new Error("This model has no visible geometry.");
+      const size = bounds.getSize(new THREE.Vector3());
+      if (!Number.isFinite(size.x + size.y + size.z) || Math.max(size.x, size.y, size.z) <= 0) {
+        throw new Error("This model has invalid dimensions.");
+      }
+      const center = bounds.getCenter(new THREE.Vector3());
+      // Use a typical eye height for room-sized models, and the vertical
+      // center for smaller objects.
+      center.y = size.y > 1.8 ? bounds.min.y + 1.6 : bounds.min.y + size.y * 0.5;
+      if (selectedPoint) {
+        const u = selectedPoint.x;
+        const v = selectedPoint.y;
+        if (planRotation === 90) {
+          center.x = bounds.min.x + (1 - v) * size.x;
+          center.z = bounds.min.z + u * size.z;
+        } else if (planRotation === 180) {
+          center.x = bounds.max.x - u * size.x;
+          center.z = bounds.min.z + v * size.z;
+        } else if (planRotation === 270) {
+          center.x = bounds.min.x + v * size.x;
+          center.z = bounds.max.z - u * size.z;
+        } else {
+          center.x = bounds.min.x + u * size.x;
+          center.z = bounds.max.z - v * size.z;
+        }
+      }
+
+      const captureScene = new THREE.Scene();
+      captureScene.background = new THREE.Color(0x242321);
+      captureScene.add(new THREE.HemisphereLight(0xffffff, 0x756b5d, 2.1));
+      const key = new THREE.DirectionalLight(0xffffff, 2.2);
+      key.position.set(4, 8, 5);
+      captureScene.add(key);
+      captureScene.add(model);
+
+      const target = new THREE.WebGLCubeRenderTarget(1024, {
+        type: THREE.HalfFloatType,
+        generateMipmaps: true,
+        minFilter: THREE.LinearMipmapLinearFilter,
+        colorSpace: THREE.SRGBColorSpace,
+      });
+      const cubeCamera = new THREE.CubeCamera(0.05, Math.max(size.length() * 4, 100), target);
+      cubeCamera.position.copy(center);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      cubeCamera.update(renderer, captureScene);
+
+      model.traverse((object) => {
+        if (object.geometry) object.geometry.dispose();
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) {
+          if (!material) continue;
+          for (const value of Object.values(material)) if (value?.isTexture) value.dispose();
+          material.dispose();
+        }
+      });
+
+      // Keep the render target alive with its texture until another design is loaded.
+      const tex = target.texture;
+      tex.userData.renderTarget = target;
+      setDesign(tex, "model");
+      setSource(selectedPoint ? `${file.name} · plan position` : `${file.name} · 3D room view`);
+      setModelReady(true);
+      if (floorPlan && !selectedPoint) setPlanPicker(true);
+    } catch (e) {
+      setUploadError(e.message || "Could not render this model. Try a self-contained .glb file.");
+    }
+    setBusy("");
+  }
+
   // ---- Ground floor plan: stand in a room, see it finished ----
   function chooseSpot(sp) {
     setPicker(false);
@@ -346,12 +464,54 @@ export default function RoomLens() {
       {panel && (
         <div className="sheet">
           <label className="btn">
-            Load 360° render
+            1 · Upload floor plan (PNG / JPG)
+            <input type="file" accept="image/png,image/jpeg" hidden onChange={(e) => loadFloorPlan(e.target.files[0])} />
+          </label>
+          <label className="btn">
+            2 · Upload 3D model (GLB)
+            <input type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" hidden onChange={(e) => loadModel(e.target.files[0])} />
+          </label>
+          <label className="btn">
+            Or load a 360° render (JPG / PNG)
             <input type="file" accept="image/*" hidden onChange={(e) => loadPano(e.target.files[0])} />
           </label>
           <button className="btn primary" onClick={() => { setPanel(false); setPicker(true); }}>Ground floor plan · pick room</button>
           <button className="btn" onClick={showDemo}>Demo living room</button>
-          <p className="muted">Best: a 2:1 equirectangular JPG (6K–8K) exported from Enscape, D5, Lumion or V-Ray, taken at the standing spot about 1.5 m high.</p>
+          {floorPlan && <p className="muted">Floor plan loaded: {floorPlan.file.name}</p>}
+          <p className="muted">Upload the plan first, then the GLB. Tap your standing point on the plan. The plan image is mapped to the model footprint; align their orientation and crop before upload. For a Lumion project, export a GLB or a 360° image.</p>
+        </div>
+      )}
+
+      {planPicker && floorPlan && (
+        <div className="overlay picker">
+          <div className="card wide">
+            <div className="picker-head">
+              <div>
+                <p className="eyebrow">Project alignment</p>
+                <h2>Choose your standing point</h2>
+              </div>
+              <button className="chip" onClick={() => setPlanPicker(false)}>✕</button>
+            </div>
+            <div className="plan selectable">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={floorPlan.url} alt="Uploaded floor plan" />
+              <button className="plan-select-layer" aria-label="Choose standing point on floor plan"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setPlanPoint({ x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) });
+                }} />
+              {planPoint && <span className="plan-marker" style={{ left: `${planPoint.x * 100}%`, top: `${planPoint.y * 100}%` }} aria-hidden="true" />}
+            </div>
+            <div className="row plan-actions">
+              <span className="muted">Plan rotation</span>
+              {[0, 90, 180, 270].map((degrees) => (
+                <button key={degrees} className={`btn ${planRotation === degrees ? "primary" : ""}`} onClick={() => setPlanRotation(degrees)}>{degrees}°</button>
+              ))}
+            </div>
+            <p className="muted">The plan image is mapped across the model’s footprint. Use a tightly cropped plan with the same orientation as the model for the closest match.</p>
+            <button className="btn primary big" disabled={!planPoint || !modelFileRef.current}
+              onClick={() => loadModel(modelFileRef.current, planPoint)}>Render AR from this point</button>
+          </div>
         </div>
       )}
 
@@ -430,6 +590,7 @@ export default function RoomLens() {
       {started && spot && (locked || !gyro) && !busy && !doorMsg && <div className="hint">Tap any door to open or close it</div>}
       {doorMsg && <div className="hint door">{doorMsg}</div>}
       {camError && <div className="hint warn">{camError}</div>}
+      {uploadError && <div className="hint warn" role="alert">{uploadError}</div>}
 
       {started && (
         <footer className="lens-bottom">
@@ -444,6 +605,7 @@ export default function RoomLens() {
               <button className="btn icon" onClick={() => nudge(2)} aria-label="Rotate right">⟳</button>
               <button className={`btn ${split ? "primary" : ""}`} onClick={() => setSplit((s) => !s)}>Split</button>
               <button className="btn" onClick={() => setPicker(true)}>Rooms</button>
+              {floorPlan && modelReady && <button className="btn" onClick={() => { setPlanPicker(true); setPanel(false); }}>Plan spot</button>}
               <button className="btn primary" onClick={makeReal} disabled={!!busy || real?.loading}>✨ Real photo</button>
             </div>
             {!split && (
