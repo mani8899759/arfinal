@@ -45,6 +45,7 @@ export default function RoomLens() {
   const [picker, setPicker] = useState(false);
   const [spot, setSpot] = useState(null);
   const [doorMsg, setDoorMsg] = useState("");
+  const [real, setReal] = useState(null); // { before, after, loading, error, show }
   const doorAnim = useRef(false);
 
   // ---- Three.js setup ----
@@ -225,6 +226,31 @@ export default function RoomLens() {
     };
     requestAnimationFrame(frame);
   }
+  // ---- "Real photo": Gemini redraws the current view photo-realistically ----
+  async function makeReal() {
+    const { renderer, scene, camera } = three.current;
+    renderer.render(scene, camera); // draw now so the canvas can be read
+    const src = renderer.domElement;
+    const scale = Math.min(1, 1536 / Math.max(src.width, src.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(src.width * scale); c.height = Math.round(src.height * scale);
+    c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+    const before = c.toDataURL("image/jpeg", 0.88);
+    setReal({ before, after: null, loading: true, error: "", show: "after" });
+    try {
+      const res = await fetch("/api/enhance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: before, room: spot ? spot.room : source }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.image) throw new Error(data.error || "Could not create the photo");
+      setReal((r) => r && { ...r, after: data.image, loading: false });
+    } catch (e) {
+      setReal((r) => r && { ...r, loading: false, error: e.message });
+    }
+  }
+
   const flashT = useRef(0);
   function flash(msg) {
     setDoorMsg(msg);
@@ -363,6 +389,27 @@ export default function RoomLens() {
         </div>
       )}
 
+      {real && (
+        <div className="overlay real">
+          <div className="real-frame">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={real.show === "after" && real.after ? real.after : real.before} alt="Room view" />
+            {real.loading && <div className="busy"><div className="spinner" />Creating a real photo of this view… (10–30 s)</div>}
+            {real.error && <div className="hint warn" style={{ position: "absolute", bottom: 16, top: "auto" }}>{real.error}</div>}
+          </div>
+          <div className="row">
+            {real.after && (
+              <button className="btn" onClick={() => setReal((r) => ({ ...r, show: r.show === "after" ? "before" : "after" }))}>
+                {real.show === "after" ? "Show 3D view" : "Show real photo"}
+              </button>
+            )}
+            {real.after && <a className="btn" href={real.after} download={`${(spot?.room || "room").replace(/[^a-z0-9]+/gi, "-")}-real.png`}>Save</a>}
+            {!real.loading && <button className="btn" onClick={makeReal}>Try again</button>}
+            <button className="btn primary" onClick={() => setReal(null)}>Close</button>
+          </div>
+        </div>
+      )}
+
       {busy && <div className="busy"><div className="spinner" />{busy}</div>}
 
       {!started && (
@@ -397,6 +444,7 @@ export default function RoomLens() {
               <button className="btn icon" onClick={() => nudge(2)} aria-label="Rotate right">⟳</button>
               <button className={`btn ${split ? "primary" : ""}`} onClick={() => setSplit((s) => !s)}>Split</button>
               <button className="btn" onClick={() => setPicker(true)}>Rooms</button>
+              <button className="btn primary" onClick={makeReal} disabled={!!busy || real?.loading}>✨ Real photo</button>
             </div>
             {!split && (
               <label className="slider">
